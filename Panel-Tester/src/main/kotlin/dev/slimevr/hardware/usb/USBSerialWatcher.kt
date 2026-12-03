@@ -16,7 +16,7 @@ class USBSerialWatcher(
             val newPorts = serialManager.findNewPorts()
             if(newPorts.isNotEmpty()) {
                 for(port in newPorts)
-                    notifyUSB.setUSB(port.portLocation, port.systemPortName)
+                    notifyUSB.setSerialUSB(port.portLocation, port.systemPortName)
             }
             sleep(1000)
         }

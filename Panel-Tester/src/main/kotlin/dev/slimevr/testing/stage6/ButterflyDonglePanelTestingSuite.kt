@@ -114,9 +114,9 @@ class ButterflyDonglePanelTestingSuite(
         while (true) {
             try {
                 waitTestStart()
-                // if (!lookupSelfUsbDevices()) {
-                //     continue
-                // }
+                if (!lookupSelfUsbDevices()) {
+                    continue // Abort
+                }
                 testStart()
             } catch (ex: Throwable) {
                 logger.log(Level.SEVERE, "Standby error, can't continue", ex)
@@ -458,7 +458,7 @@ class ButterflyDonglePanelTestingSuite(
     }
 
     // Dmesg callback
-    override fun setUSB(addr: String, tty: String) {
+    override fun setSerialUSB(addr: String, tty: String) {
         logger.info("Dmesg: $addr = $tty")
         // TODO Catch devices attaching and disconnections
         // WARNING: Main Dongle or SWD programmer port disconnected means test failure

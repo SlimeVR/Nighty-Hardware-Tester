@@ -52,6 +52,7 @@ class ButterflyTrackerPanelTestingSuite(
     private val PING_RETRIES = 5
     private val SLEEP_RETRIES = 3
 
+    private val SELF_TEST_ASSERT = true
     private val FLASH_DEVICES = true
     private val TEST_DEEP_SLEEP_CURRENT = false
     private val speepBootTimeMS = 3000L // 1000L // XXX
@@ -121,12 +122,13 @@ class ButterflyTrackerPanelTestingSuite(
         }
         isReady = true
         //dmesgWatcher.start()
-        logger.info("Testing suit started~")
+        //logger.info("Testing suit started~")
         while (true) {
             try {
                 waitTestStart()
-                if (!lookupSelfUsbDevices())
-                    continue
+                if (!lookupSelfUsbDevices()) {
+                    continue // Abort
+                }
                 testStart()
             } catch (ex: Throwable) {
                 logger.log(Level.SEVERE, "Standby error, can't continue", ex)
@@ -342,44 +344,89 @@ class ButterflyTrackerPanelTestingSuite(
         return probesOk && dongleOk
     }
 
-    private fun searchForSelfUsbDevices() {
-        if (!lookupSelfUsbDevices())
-            throw UnexpectedException("Tester USB devices enumeration failed")
+    val waitScanResultSuccess = arrayOf("Found an empty channel .*".toRegex()) // Scan mode finished
+    val waitScanResultFail = arrayOf("Initialized ESB, TX mode ch .*".toRegex()) // Normal mode
 
-        if (serialManager.openPort(dongle.serialPort!!, dongle)) {
-            sleep(10)
-            val startTime = System.currentTimeMillis()
-            if (!dongle.sendSerialCommand("info")) {
-                serialManager.closePort(dongle.serialPort!!)
-                throw UnexpectedException("USB communication with Dongle failed")
-            } else {
-                // Wait for the command output and disconnect
-                val getInfoResult = SerialMatchingAction("Read address", infoResultSuccess, infoResultFail, dongle, 500)
-                // Address and channel lookup
-                with(getInfoResult.action("", "", startTime)) {
-                    serialManager.closePort(dongle.serialPort!!)
-                    if (status == TestStatus.ERROR)
-                        throw UnexpectedException("USB communication with Dongle error")
-                    //logger.warning(log)
-                    val buildDate = matchLog("Build: ([ 0-9:-]+)")?.get(1)
-                        ?: throw UnexpectedException("Can't parse Dongle build date")
-                    val buildHash = matchLog("Commit: ([a-zA-Z0-9-.]+)")?.get(1)
-                        ?: throw UnexpectedException("Can't parse Dongle build hash")
-                    val dongleId = matchLog("Device address: ([a-zA-Z0-9:]+)")?.get(1)?.uppercase()
-                        ?: throw UnexpectedException("Can't parse Dongle addresss")
-                    val dongleFeq = matchLog("Channel frequency: ([0-9]+)")?.get(1)?.toInt()
-                        ?: throw UnexpectedException("Can't parse Dongle channel")
-                    val dongleCh = dongleFeq - 2400
-                    dongle.deviceId = dongleId
-                    dongle.channel = dongleCh
-                    logger.info("Dongle firmware: $buildHash ($buildDate)")
-                    logger.config("Dongle address: $dongleId, channel: $dongleCh")
-                }
+    fun waitDongleScanFinish(device: DongleDeviceTest): Boolean {
+        val scanAction = SerialMatchingAction("Channels Scan", waitScanResultSuccess, waitScanResultFail, device, 30_000)
+        val scanResult = scanAction.action("", "", System.currentTimeMillis())
+        //logger.warning("Waiting of channel scan finished: ${scanResult.endValue}")
+        //LogManager.global.warning(scanResult.log)
+        if(scanResult.endValue.lowercase().startsWith("timeout")) {
+            //logger.warning("Failed wating for channel scan finish by timeout")
+            return false
+        }
+        return (scanResult.status == TestStatus.PASS)
+    }
+
+    private var waitForDongleScan = true
+
+    private fun searchForSelfUsbDevices() {
+        if (!lookupSelfUsbDevices() && SELF_TEST_ASSERT)
+            throw UnexpectedException("Tester USB devices enumeration failed")
+        if(dongle.serialPort == null)
+            return
+        dongle.flushSerialIO = false // Prevent Rpi3 freeze
+        waitForDongleScan = true
+        val startTime = System.currentTimeMillis()
+        retrySerial@ for(retry in 1..SERIAL_RETRIES) {
+            if(retry > 1) {
+                logger.warning("Retry...${retry - 1}")
             }
-        } else {
-            serialManager.closePort(dongle.serialPort!!)
-            // TODO: Implement retry
-            throw UnexpectedException("USB connection with Dongle failed")
+            if (serialManager.openPort(dongle.serialPort!!, dongle)) {
+                sleep(10)
+                if(waitForDongleScan) {
+                    waitDongleScanFinish(dongle)
+                    waitForDongleScan = false
+                }
+                if (dongle.sendSerialCommand("info    ")) {
+                    // Wait for the command output and disconnect
+                    val getInfoResult = SerialMatchingAction("Read address", infoResultSuccess, infoResultFail, dongle, 1000)
+                    // Address and channel lookup
+                    val info = getInfoResult.action("", "", startTime)
+                    serialManager.closePort(dongle.serialPort!!)
+                    //logger.warning(info.log)
+                    if (info.status == TestStatus.PASS) {
+
+                        val buildDate = info.matchLog("Build: ([ 0-9:-]+)")?.get(1)
+                            ?: throw UnexpectedException("Can't parse Dongle build date")
+                        val buildHash = info.matchLog("Commit: ([a-zA-Z0-9-.]+)")?.get(1)
+                            ?: throw UnexpectedException("Can't parse Dongle build hash")
+                        val dongleId = info.matchLog("Device address: ([a-zA-Z0-9:]+)")?.get(1)?.uppercase()
+                            ?: throw UnexpectedException("Can't parse Dongle addresss")
+                        val dongleFeq = info.matchLog("Channel frequency: ([0-9]+)")?.get(1)?.toInt()
+                            ?: throw UnexpectedException("Can't parse Dongle channel")
+                        val dongleCh = dongleFeq - 2400
+                        if(dongleCh == DongleDeviceTest.DONGLE_ADV_CHANNEL) {
+                            logger.warning("Dongle still scanning channels.")
+                            // Force to wait channel scan finish
+                            waitForDongleScan = true
+                            continue@retrySerial
+                        }
+                        dongle.deviceId = dongleId
+                        dongle.channel = dongleCh
+                        logger.info("Dongle firmware: $buildHash ($buildDate)")
+                        logger.config("Dongle address: $dongleId, channel: $dongleCh")
+                        return
+                    } else {
+                        if(retry < SERIAL_RETRIES) {
+                            logger.warning("Dongle info error: ${info.endValue}")
+                            continue@retrySerial
+                        }
+                        throw UnexpectedException("Dongle communication error: Serial read")
+                    }
+                } else {
+                    serialManager.closePort(dongle.serialPort!!)
+                    if(retry < SERIAL_RETRIES)
+                        continue@retrySerial
+                    throw UnexpectedException("Dongle communication error: Serial write")
+                }
+            } else {
+                serialManager.closePort(dongle.serialPort!!)
+                if(retry < SERIAL_RETRIES)
+                    continue@retrySerial
+                throw UnexpectedException("Dongle communication error: Can't open port")
+            }
         }
     }
 
@@ -710,7 +757,7 @@ class ButterflyTrackerPanelTestingSuite(
     }
 
     // Dmesg callback
-    override fun setUSB(addr: String, tty: String) {
+    override fun setSerialUSB(addr: String, tty: String) {
         val device = devicePortLookup(addr, switchboard.channel()) ?: return
         ui.setUSB(device.deviceNum, tty)
     }
@@ -845,13 +892,14 @@ class ButterflyTrackerPanelTestingSuite(
     fun testDevice(device: DeviceTest, port: SerialPort, retry: Int) {
         //statusLogger.info("[${device.deviceNum + 1}/$devices] Access ${port.systemPortName}")
         showStatus(device, TestStatus.NOT_UPDATED)
+        device.flushSerialIO = false // Prevent Rpi3 freeze
         val startTime = System.currentTimeMillis()
         if(serialManager.openPort(port, device)) {
             //statusLogger.info("[${device.deviceNum + 1}/$devices] Port opened")
             sleep(serialOpenTimeMS)
 
             //statusLogger.info("[${device.deviceNum + 1}] Sending info command...")
-            if (device.sendSerialCommand("info")) {
+            if (device.sendSerialCommand("info    ")) {
                 getDeviceInfo(device, retry)
 
                 if(device.serialDisconnected) {
@@ -948,7 +996,7 @@ class ButterflyTrackerPanelTestingSuite(
     private fun checkDonglePing(device: DeviceTest, retry: Int) {
         retryPing@ for(i in 1..PING_RETRIES) {
             val startTime = System.currentTimeMillis()
-            if (device.sendSerialCommand("ping ${dongle.deviceId} ${dongle.channel}")) {
+            if (device.sendSerialCommand("ping ${dongle.deviceId} ${dongle.channel}    ")) {
                 val waitPongResult = SerialMatchingAction("Ping dongle", pongResultSuccess, pongResultFail, device, 500)
                 val pongResult = waitPongResult.action("", "", startTime)
                 if(device.serialDisconnected) {
@@ -1025,7 +1073,7 @@ class ButterflyTrackerPanelTestingSuite(
         if(waitResponse) {
             retryCommand@ for(i in 1..SLEEP_RETRIES) {
                 val startTime = System.currentTimeMillis()
-                if (device.sendSerialCommand("shutdown")) {
+                if (device.sendSerialCommand("shutdown    ")) {
                     val waitCommandResult = SerialMatchingAction("Read shutdown info", shutdownResultSuccess, shutdownResultFail, device, 500)
                     val commandResult = waitCommandResult.action("", "", startTime)
                     addResult(device, commandResult)
@@ -1060,7 +1108,7 @@ class ButterflyTrackerPanelTestingSuite(
             }
         } else {
             val ch = switchboard.mapDeviceToSwitchboard(device.deviceNum)
-            device.sendSerialCommand("shutdown")
+            device.sendSerialCommand("shutdown    ")
             sleep(500)
             switchboard.device(ch, OFF) // Switch off bus power
             device.testStatus = TestStatus.DISCONNECTED // Prevent it from powering up during the retest

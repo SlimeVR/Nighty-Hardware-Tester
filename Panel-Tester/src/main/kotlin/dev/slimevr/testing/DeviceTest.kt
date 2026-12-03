@@ -103,7 +103,7 @@ open class DeviceTest(
             }
             serialLogger.info("[${deviceNum+1}] Serial disconnected")
         } else {
-            serialLogger.info("[${deviceNum+1}] Serial event ${event!!.eventType}")
+            serialLogger.info("[${deviceNum+1}] Serial event ${event.eventType}")
         }
     }
 

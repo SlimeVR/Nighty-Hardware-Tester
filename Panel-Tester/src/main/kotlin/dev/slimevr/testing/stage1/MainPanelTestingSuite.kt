@@ -172,7 +172,7 @@ class MainPanelTestingSuite(
         btnPressed = true
     }
 
-    override fun setUSB(addr: String, tty: String) {
+    override fun setSerialUSB(addr: String, tty: String) {
         val device = unmapDeviceFromSwitchboard(usbPortsMap[addr] ?: return)
         if (tty.isBlank()) {
             testerUi.setUSB(device, tty)
@@ -319,8 +319,8 @@ class MainPanelTestingSuite(
                                 return
                             }
                         }
-                        val result = firmwareVersionFailed.action(false, result.endValue, startTime)
-                        addResult(device, result)
+                        val result2 = firmwareVersionFailed.action(false, result.endValue, startTime)
+                        addResult(device, result2)
                     }
                 }
             }
