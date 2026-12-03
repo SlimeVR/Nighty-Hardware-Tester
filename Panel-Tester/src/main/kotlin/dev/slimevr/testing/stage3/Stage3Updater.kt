@@ -67,6 +67,7 @@ class Stage3Updater(
         }
     }
 
+    @Suppress("UNUSED_PARAMETER")
     private fun portToDeviceNum(port: SerialPort): Int {
         // for windows we just pick first empty device
         for (i in emptyDevices.indices) {
@@ -78,6 +79,7 @@ class Stage3Updater(
         return -1
     }
 
+    @Suppress("UNUSED_PARAMETER")
     private fun releaseDevice(port: SerialPort, deviceNum: Int) {
         emptyDevices[deviceNum] = true
     }
@@ -274,9 +276,9 @@ class Stage3Updater(
                     ".*Errno.*".toRegex(RegexOption.IGNORE_CASE),
                     ".*error.*".toRegex(RegexOption.IGNORE_CASE)
                 ),
-                "${System.getenv("UPDATER_PIO_PATH")} run -t upload --upload-port ${device.ipAddress}", -1
-                , File(System.getenv("UPDATER_FIRMWARE_PATH")),
-                deviceLoggers[device.deviceNum]
+                "${System.getenv("UPDATER_PIO_PATH")} run -t upload --upload-port ${device.ipAddress}",
+                directory = File(System.getenv("UPDATER_FIRMWARE_PATH")),
+                logger = deviceLoggers[device.deviceNum]
             )
             val flashResult = flashAction.action("", "", startTime)
             addResult(device, flashResult)
@@ -336,8 +338,8 @@ class Stage3Updater(
                     device.ipAddress = match.groupValues[2]
                     return
                 }
-                val result = wifiConnectionParseFailed.action(false, result.endValue, startTime)
-                addResult(device, result)
+                val result2 = wifiConnectionParseFailed.action(false, result.endValue, startTime)
+                addResult(device, result2)
             }
         }
     }

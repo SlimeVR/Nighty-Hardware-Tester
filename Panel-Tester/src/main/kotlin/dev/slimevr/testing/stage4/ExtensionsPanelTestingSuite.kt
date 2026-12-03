@@ -150,7 +150,7 @@ class ExtensionsPanelTestingSuite(
         }
     }
 
-    override fun setUSB(addr: String, tty: String) {
+    override fun setSerialUSB(addr: String, tty: String) {
         if(tty.isBlank())
             return
         val port = SerialPort.getCommPort(tty)

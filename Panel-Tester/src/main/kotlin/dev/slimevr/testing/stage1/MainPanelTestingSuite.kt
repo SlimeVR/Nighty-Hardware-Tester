@@ -17,7 +17,6 @@ import java.util.logging.Logger
 
 class MainPanelTestingSuite(
     private val switchboard: Switchboard,
-    private val adc: ADCProvider,
     private val testingDatabases: List<TestingDatabase>,
     private val testerUi: TesterUI,
     private val devices: Int,
@@ -173,7 +172,7 @@ class MainPanelTestingSuite(
         btnPressed = true
     }
 
-    override fun setUSB(addr: String, tty: String) {
+    override fun setSerialUSB(addr: String, tty: String) {
         val device = unmapDeviceFromSwitchboard(usbPortsMap[addr] ?: return)
         if (tty.isBlank()) {
             testerUi.setUSB(device, tty)
@@ -320,20 +319,20 @@ class MainPanelTestingSuite(
                                 return
                             }
                         }
-                        val result = firmwareVersionFailed.action(false, result.endValue, startTime)
-                        addResult(device, result)
+                        val result2 = firmwareVersionFailed.action(false, result.endValue, startTime)
+                        addResult(device, result2)
                     }
                 }
             }
         }
     }
 
-    private fun get3v3Voltage(): Float = adc.ADS1X15_1.getVoltage(0u)
-    private fun getVCCVoltage(): Float = adc.ADS1X15_1.getVoltage(1u)
-    private fun getVBUSVoltage(): Float = adc.ADS1X15_1.getVoltage(2u)
-    private fun getBatVoltage(): Float = adc.ADS1X15_1.getVoltage(3u)
-    private fun getChrgVoltage(): Float = 0f //adc.ADS1X15_2.getVoltage(0u)
-    private fun getFullVoltage(): Float = 0f //adc.ADS1X15_2.getVoltage(1u)
+    private fun get3v3Voltage(): Float = switchboard.ADS1X15_1.getVoltage(0u)
+    private fun getVCCVoltage(): Float = switchboard.ADS1X15_1.getVoltage(1u)
+    private fun getVBUSVoltage(): Float = switchboard.ADS1X15_1.getVoltage(2u)
+    private fun getBatVoltage(): Float = switchboard.ADS1X15_1.getVoltage(3u)
+    private fun getChrgVoltage(): Float = 0f //switchboard.ADS1X15_2.getVoltage(0u)
+    private fun getFullVoltage(): Float = 0f //switchboard.ADS1X15_2.getVoltage(1u)
 
     private fun selfTest() {
         switchboard.disableAll()
@@ -429,7 +428,7 @@ class MainPanelTestingSuite(
                         "/usr/bin/python3 /home/pi/.platformio/packages/tool-esptoolpy/esptool.py "
                             + "--before no_reset --after no_reset --chip esp8266 "
                             + "--port ${device.serialPort!!.systemPortPath} "
-                            + "--baud 3000000 write_flash -fm qio 0x0000 $firmwareFile", -1
+                            + "--baud 3000000 write_flash -fm qio 0x0000 $firmwareFile"
                     )
                     val flashResult = flashAction.action("", "", startTime)
                     addResult(device, flashResult)
@@ -466,7 +465,7 @@ class MainPanelTestingSuite(
                             arrayOf(".*MAC: .*".toRegex(RegexOption.IGNORE_CASE)),
                             emptyArray(),
                             "esptool --before no_reset --after no_reset --port ${device.serialPort!!.systemPortPath} read_mac",
-                            500
+                            timeout = 500
                         )
                         val macResult = macAction.action("", "", startTime)
                         if (retry != RETRIES && macResult.status == TestStatus.ERROR) {

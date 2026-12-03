@@ -247,8 +247,8 @@ class Stage2TestingSuite(
                             return
                         }
                     }
-                    val result = firmwareVersionFailed.action(false, result.endValue, startTime)
-                    addResult(device, result)
+                    val result2 = firmwareVersionFailed.action(false, result.endValue, startTime)
+                    addResult(device, result2)
                 }
             }
 
