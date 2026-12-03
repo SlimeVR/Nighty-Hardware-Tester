@@ -19,12 +19,14 @@ import dev.slimevr.testing.stage4.ExtensionsPanelTestingSuite
 import dev.slimevr.testing.stage5.ButterflyTrackerPanelTestingSuite
 import dev.slimevr.testing.stage5.CalibrateADC
 import dev.slimevr.testing.stage6.ButterflyDonglePanelTestingSuite
+import dev.slimevr.testing.stage7.ButterflyChargerTestingSuite
 import dev.slimevr.ui.stage1.TesterUI
 import dev.slimevr.ui.stage2.Stage2UI
 import dev.slimevr.ui.stage3.Stage3UpdaterUI
 import dev.slimevr.ui.stage4.ExtensionsUpdaterUI
 import dev.slimevr.ui.stage5.TesterButterflyTrackerUI
 import dev.slimevr.ui.stage6.TesterButterflyDongleUI
+import dev.slimevr.ui.stage7.TesterButterflyChargerUI
 import java.io.File
 import java.lang.Thread.sleep
 import java.util.logging.Level
@@ -122,6 +124,20 @@ fun main(args: Array<String>) {
             TesterButterflyDongleUI(uiGlobalLogger, deviceLoggers)
         val suite =
             ButterflyDonglePanelTestingSuite(switchboard, listOf(database), testerUi, deviceLoggers, uiGlobalLogger)
+        suite.start()
+        testerUi.registerTestingSuite(suite)
+    } else if (stage == 7) {
+        pi4j = Pi4J.newAutoContext()
+        val loggers = arrayOfNulls<Logger>(12)
+        for (i in 1..loggers.size)
+            loggers[i - 1] = Logger.getLogger("device-{$i}")
+        val deviceLoggers: Array<Logger> = loggers.map { it!! }.toTypedArray()
+        val uiGlobalLogger = Logger.getLogger("ui-log")
+        uiGlobalLogger.parent = globalLogger
+        val testerUi =
+            TesterButterflyChargerUI(uiGlobalLogger, deviceLoggers)
+        val suite =
+            ButterflyChargerTestingSuite(listOf(database), testerUi, deviceLoggers, uiGlobalLogger)
         suite.start()
         testerUi.registerTestingSuite(suite)
     } else {
