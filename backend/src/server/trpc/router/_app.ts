@@ -1,3 +1,4 @@
+import { State } from "@prisma/client";
 import { z } from "zod";
 import { TestReportToDto } from "../../dtos/helper";
 import { DatabasePagination } from "../../dtos/validation";
@@ -25,9 +26,15 @@ export const appRouter = router({
             endedAt: "desc",
           },
           where: {
-            id: input.id === null ? undefined : { search: input.id },
-            values: input.onlyFailedReports
-              ? { some: { failed: input.onlyFailedReports } }
+            id:
+              input.id === null
+                ? undefined
+                : { contains: input.id, mode: "insensitive" },
+            OR: input.onlyFailedReports
+              ? [
+                  { state: State.Failed },
+                  { state: null, values: { some: { failed: true } } },
+                ]
               : undefined,
           },
         })
