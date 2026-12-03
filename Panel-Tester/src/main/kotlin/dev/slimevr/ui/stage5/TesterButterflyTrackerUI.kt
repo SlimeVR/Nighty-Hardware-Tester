@@ -1,4 +1,4 @@
-package dev.slimevr.ui
+package dev.slimevr.ui.stage5
 
 import com.googlecode.lanterna.TerminalSize
 import com.googlecode.lanterna.TextColor
@@ -10,13 +10,18 @@ import com.googlecode.lanterna.screen.TerminalScreen
 import com.googlecode.lanterna.terminal.DefaultTerminalFactory
 import com.googlecode.lanterna.terminal.Terminal
 import dev.slimevr.logger.LogManager
-import dev.slimevr.testing.stage1.MainPanelTestingSuite
 import dev.slimevr.testing.TestStatus
+import dev.slimevr.testing.stage5.ButterflyTrackerPanelTestingSuite
 import dev.slimevr.testing.destroy
+import dev.slimevr.ui.LabelLogFormatter
+import dev.slimevr.ui.LabelLogHandler
+import dev.slimevr.ui.OnlyTextLogFormatter
+import dev.slimevr.ui.SlimyLabel
+import dev.slimevr.ui.TestingDeviceUI
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.logging.Logger
 
-class TesterUI(
+class TesterButterflyTrackerUI(
     globalLogger: Logger,
     statusLogger: Logger
 ) {
@@ -25,8 +30,8 @@ class TesterUI(
     val statusLogHandler: LabelLogHandler
     val testedDevicesUI = mutableListOf<TestingDeviceUI>()
     val window = BasicWindow()
-    val secondRowLabel = Label("Controlling: FIRST row")
-    var secondRow = false
+    val secondRowLabel = Label("Controlling: LEFT side")
+    var secondColumn = false
 
     init {
         LogManager.removeNonFileHandlers()
@@ -42,14 +47,23 @@ class TesterUI(
         // Create panel to hold components
 
         val mainPanel = Panel()
-        mainPanel.setLayoutManager(GridLayout(5))
+        mainPanel.setLayoutManager(GridLayout(4))
 
         mainPanel.addComponent(
             secondRowLabel,
-            GridLayout.createHorizontallyFilledLayoutData(5)
+            GridLayout.createHorizontallyFilledLayoutData(4)
         )
 
-        for (i in 1..20) {
+        val placeholder = TestingDeviceUI(0, Panel(), EmptySpace(), Label(""), Label(""), null)
+        for (i in 1..20)
+            testedDevicesUI.add(placeholder)
+        val panels = arrayOf(
+            1, 6, 11, 16,
+            2, 7, 12, 17,
+            3, 8, 13, 18,
+            4, 9, 14, 19,
+            5, 10, 15, 20)
+        for (i in panels) {
             val testerPanel = Panel()
             val statusColorPanel = EmptySpace(TestStatus.DISCONNECTED.color,
                 TerminalSize(1, 1))
@@ -64,11 +78,11 @@ class TesterUI(
                 GridLayout.createHorizontallyFilledLayoutData()
             )
 
-            val deviceUI = TestingDeviceUI(i, testerPanel, statusColorPanel, idLabel, usbLabel)
-            testedDevicesUI.add(deviceUI)
+            testedDevicesUI[i - 1] = TestingDeviceUI(i, testerPanel, statusColorPanel, idLabel, usbLabel)
         }
+
         val logLabel = SlimyLabel("")
-        logLabel.setForegroundColor(TextColor.ANSI.GREEN_BRIGHT)
+        //logLabel.setForegroundColor(TextColor.ANSI.GREEN_BRIGHT)
         fullLogHandler = LabelLogHandler(logLabel, 100)
         fullLogHandler.formatter = LabelLogFormatter()
         globalLogger.addHandler(fullLogHandler)
@@ -76,11 +90,11 @@ class TesterUI(
             logLabel.withBorder(Borders.singleLine("Log")),
             GridLayout.createLayoutData(GridLayout.Alignment.FILL,
                 GridLayout.Alignment.FILL, false,
-                false, 4, 1)
+                false, 3, 1)
         )
 
         val statusLabel = SlimyLabel("")
-        statusLabel.setForegroundColor(TextColor.ANSI.GREEN_BRIGHT)
+        //statusLabel.setForegroundColor(TextColor.ANSI.GREEN_BRIGHT)
         statusLogHandler = LabelLogHandler(statusLabel, 100)
         statusLogHandler.formatter = OnlyTextLogFormatter()
         statusLogger.addHandler(statusLogHandler)
@@ -101,7 +115,7 @@ class TesterUI(
         }.start()
     }
 
-    fun registerTestingSuite(suite: MainPanelTestingSuite) {
+    fun registerTestingSuite(suite: ButterflyTrackerPanelTestingSuite) {
         window.addWindowListener(object: WindowListenerAdapter() {
             override fun onInput(basePane: Window?, keyStroke: KeyStroke?, deliverEvent: AtomicBoolean?) {
                 if(!suite.isReady())
@@ -111,7 +125,6 @@ class TesterUI(
                 when {
                     ch == null -> {}
                     ch == ' ' -> {
-                        suite.btnPressed()
                         suite.startTest()
                     }
                     ch.isDigit() -> {
@@ -120,14 +133,14 @@ class TesterUI(
                             device = 9
                         else
                             device -= 1
-                        if(secondRow)
+                        if(secondColumn)
                             device += 10
                         suite.startTest(device)
                     }
                     lch == 'r' -> {
                         val failed = suite.getFailedDevices()
                         if(failed.isNotEmpty())
-                            suite.startTest(*failed.toIntArray())
+                            suite.startTest(*failed.toIntArray(), reflash = false)
                     }
                     lch == 'u' -> {
                         suite.startTest(0, 1, 2, 3, 4)
@@ -135,26 +148,22 @@ class TesterUI(
                     lch == 'j' -> {
                         suite.startTest(5, 6, 7, 8, 9)
                     }
-                    lch == 't' -> {
-                        suite.transposeDevices()
-                        val failed = suite.getFailedDevices()
-                        if(failed.isNotEmpty()) {
-                            suite.startTest(*failed.toIntArray())
-                        }
-                    }
                     lch == '-' -> {
-                        secondRow = false
-                        secondRowLabel.text = "Controlling: FIRST row"
+                        secondColumn = false
+                        secondRowLabel.text = "Controlling: LEFT side"
                     }
-                    lch == '+' -> {
-                        secondRow = true
-                        secondRowLabel.text = "Controlling: SECOND row"
+                    lch == '+' || lch == '=' -> {
+                        secondColumn = true
+                        secondRowLabel.text = "Controlling: RIGHT side"
                     }
                     lch == 'g' -> {
                         suite.startTest(10, 11, 12, 13, 14)
                     }
                     lch == 'b' -> {
                         suite.startTest(15, 16, 17, 18, 19)
+                    }
+                    lch == 'e' -> {
+                        suite.startTest(reflash = true, eraseFlash = true)
                     }
                 }
             }
@@ -173,12 +182,10 @@ class TesterUI(
         testedDevicesUI[device].usbLabel.text = usb
     }
 
-    fun clear() {
+    fun clearAll() {
         for (deviceUI in testedDevicesUI) {
             deviceUI.idLabel.text = ""
             deviceUI.statusColorPanel.color = TestStatus.DISCONNECTED.color
         }
     }
-
-
 }
