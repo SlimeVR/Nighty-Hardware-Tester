@@ -1,6 +1,7 @@
 package dev.slimevr.testing.stage6
 
 import com.fazecast.jSerialComm.SerialPort
+import dev.slimevr.database.RemoteTestingDatabase
 import dev.slimevr.database.TestedDevicesLocalCache
 import dev.slimevr.database.TestingDatabase
 import dev.slimevr.hardware.SwitchboardStage6
@@ -81,6 +82,10 @@ class ButterflyDonglePanelTestingSuite(
 
     private var dongle = DongleDeviceTest()
     private val deviceTests = mutableListOf<DongleDeviceTest>()
+    val selfTestDevice = DeviceTest(-1).apply {
+        deviceId = RemoteTestingDatabase.SELF_REPORT_ID
+        testStatus = TestStatus.PASS
+    }
     private val committedList = TestedDevicesLocalCache("testedList.txt", logger, logger)
     private var testStart = 0L
     private var isTesting = false
@@ -114,7 +119,7 @@ class ButterflyDonglePanelTestingSuite(
         while (true) {
             try {
                 waitTestStart()
-                if (!lookupSelfUsbDevices()) {
+                if(!selfTest2()) {
                     continue // Abort
                 }
                 testStart()
@@ -219,20 +224,61 @@ class ButterflyDonglePanelTestingSuite(
         //     logger.info("${it.portLocation} | ${it.systemPortName} | ${it.vendorID.toHexString()}:${it.productID.toHexString()}:${it.serialNumber} | ${it.descriptivePortName}")
         // }
 
-        searchForSelfUsbDevices()
+        searchForSelfUsbDevices(selfTestDevice)
 
         // Disable SWD to prevent pins burnout
         board.disableAll()
         sleep(powerBalanceTimeMS)
 
-        testSelfVoltages()
+        testSelfVoltages(selfTestDevice)
+
+        selfTestDevice.endTest()
+
+        for(db in dbs) {
+            if(db is RemoteTestingDatabase) {
+                val startTime = System.currentTimeMillis()
+                val response = db.sendTestData(selfTestDevice)
+                if(db.isOK(response)) {
+                    selfTestDevice.testsList.clear()
+                    selfTestDevice.testStatus = TestStatus.PASS
+                    logger.config(db.toString())
+                } else {
+                    selfTestDevice.addTestResult(TestResult("Remote", TestStatus.ERROR, startTime, System.currentTimeMillis(), response, ""))
+                }
+            }
+        }
+    }
+
+    private fun selfTest2(): Boolean {
+        // Enable SWD for self-test
+        board.swd(true)
+        sleep(serialEnumTimeMS)
+        val hasSelfUSB = lookupSelfUsbDevices(selfTestDevice)
+        board.disableAll()
+        selfTestDevice.endTest()
+
+        var hasRemote = false
+        for(db in dbs) {
+            if(db is RemoteTestingDatabase) {
+                val startTime = System.currentTimeMillis()
+                val response = db.sendTestData(selfTestDevice)
+                if(db.isOK(response)) {
+                    selfTestDevice.testsList.clear()
+                    selfTestDevice.testStatus = TestStatus.PASS
+                    hasRemote = true
+                } else {
+                    selfTestDevice.addTestResult(TestResult("Remote", TestStatus.ERROR, startTime, System.currentTimeMillis(), response, ""))
+                }
+            }
+        }
+        return hasSelfUSB && hasRemote
     }
 
     val infoResultSuccess = arrayOf("Channel frequency:.*".toRegex())
     val infoResultFail = arrayOf("Unknown command".toRegex())
 
-    private fun searchForSelfUsbDevices() {
-        if (!lookupSelfUsbDevices() && SELF_TEST_ASSERT)
+    private fun searchForSelfUsbDevices(self: DeviceTest?) {
+        if (!lookupSelfUsbDevices(self) && SELF_TEST_ASSERT)
             throw UnexpectedException("Tester USB devices enumeration failed")
         if(dongle.serialPort == null)
             return
@@ -276,6 +322,8 @@ class ButterflyDonglePanelTestingSuite(
                         dongle.channel = dongleCh
                         logger.info("Dongle firmware: $buildHash ($buildDate)")
                         logger.config("Dongle address: $dongleId, channel: $dongleCh")
+                        val dongleInfoStr = "FW=$buildHash, ADDR=$dongleId, CH=$dongleCh"
+                        self?.addTestResult(TestResult("Dongle", info.status, startTime, System.currentTimeMillis(), dongleInfoStr, ""))
                         return
                     } else {
                         if(retry < SERIAL_RETRIES) {
@@ -299,7 +347,7 @@ class ButterflyDonglePanelTestingSuite(
         }
     }
 
-    private fun lookupSelfUsbDevices(): Boolean {
+    private fun lookupSelfUsbDevices(self: DeviceTest? = null): Boolean {
         probeSerials[0] = "unknown"
         probeSerials[1] = "unknown"
         dongle.serialPort = null
@@ -307,6 +355,7 @@ class ButterflyDonglePanelTestingSuite(
             p.systemPortPath.startsWith("/dev/ttyACM")
         }.toList()
         // Look for SWD devices first
+        var startTime = System.currentTimeMillis()
         usbList.forEach { p ->
             val name = p.descriptivePortName.lowercase()
             if (name.contains("multiprobe")) {
@@ -318,6 +367,12 @@ class ButterflyDonglePanelTestingSuite(
                     probeSerials[probeIdx] = p.serialNumber
             }
         }
+        var probesOk: Boolean = (probeSerials.count{ s -> s.contentEquals("unknown") } == 0)
+        //probesOk = probesOk or (probeSerials.count{ s -> s.contentEquals("unknown") } == 1) // Continue with single SWD
+        val probesSerialString = "${probeSerials[0]}, ${probeSerials[1]}"
+        self?.addTestResult(TestResult("Probes", if(probesOk) TestStatus.PASS else TestStatus.ERROR, startTime, System.currentTimeMillis(), probesSerialString, ""))
+
+        startTime = System.currentTimeMillis()
         hubCommonLocationPrefix = hubLocationPrefix.dropLast(2) // Common hub is one level up
         // Look for the Dongle next to SWD
         usbList.forEach { p ->
@@ -328,19 +383,21 @@ class ButterflyDonglePanelTestingSuite(
                 }
             }
         }
-        var probesOk: Boolean = (probeSerials.count{ s -> s.contentEquals("unknown") } == 0)
-        //probesOk = probesOk or (probeSerials.count{ s -> s.contentEquals("unknown") } == 1) // Continue with single SWD
         val dongleOk = (dongle.serialPort != null)
-        logger.log(
-            if (probesOk && dongleOk) Level.CONFIG else Level.SEVERE,
-                "Butterfly Dongle usb@${dongle.serialPort?.portLocation ?: "unknown"}" +
-                    ", SWD probes serial: ${probeSerials[0]}, ${probeSerials[1]}"
-            )
+        val donglePortStr = if(dongleOk) (dongle.serialPort!!.systemPortName + "@" + dongle.serialPort!!.portLocation) else "unknown"
+        self?.addTestResult(TestResult("Dongle Port", if(dongleOk) TestStatus.PASS else TestStatus.ERROR, startTime, System.currentTimeMillis(), donglePortStr, ""))
+
+        logger.log(if (probesOk && dongleOk) Level.CONFIG else Level.SEVERE,
+            "Butterfly Dongle $donglePortStr, " +
+            "SWD probes serial: $probesSerialString"
+        )
         return probesOk && dongleOk
     }
 
-    private fun testSelfVoltages() {
+    private fun testSelfVoltages(self: DeviceTest? = null) {
         var success = true
+        val errorLog = mutableListOf<String>()
+        val startTime = System.currentTimeMillis()
         // Test 5V
         for (i in 0 until devices) {
             ui.setID(i, "")
@@ -353,6 +410,7 @@ class ButterflyDonglePanelTestingSuite(
             if(f) {
                 logger.severe("[${i + 1}] Power fault is abnormaly asserted")
                 deviceLoggers[i].severe("[${i + 1}] Power Fault")
+                errorLog.add("[${i + 1}] Power Fault")
                 ui.setStatus(i, TestStatus.ERROR)
                 success = false
             }
@@ -361,6 +419,7 @@ class ButterflyDonglePanelTestingSuite(
             if(actionEmptyBusFrom5V.fail(fAdc)) {
                 logger.warning("[${i + 1}] Empty target voltage out of range (${actionEmptyBusFrom5V.minValue}, ${actionEmptyBusFrom5V.maxValue}): $fAdc")
                 deviceLoggers[i].severe("[${i + 1}] Empty bus: ${sAdc}v")
+                errorLog.add("[${i + 1}] Empty target voltage out of range (${actionEmptyBusFrom5V.minValue}, ${actionEmptyBusFrom5V.maxValue}): $fAdc")
                 ui.setStatus(i, TestStatus.ERROR)
                 success = false
             } else {
@@ -381,6 +440,7 @@ class ButterflyDonglePanelTestingSuite(
             if(actionEmptyBusFrom3V.fail(fAdc)) {
                 logger.warning("[${i + 1}] 3V3 bus voltage out of range (${actionEmptyBusFrom3V.minValue}, ${actionEmptyBusFrom3V.maxValue}): $fAdc")
                 deviceLoggers[i].severe("[${i + 1}] 3V3 bus: ${sAdc}v")
+                errorLog.add("[${i + 1}] 3V3 bus voltage out of range (${actionEmptyBusFrom3V.minValue}, ${actionEmptyBusFrom3V.maxValue}): $fAdc")
                 ui.setStatus(i, TestStatus.ERROR)
                 success = false
             } else {
@@ -390,10 +450,13 @@ class ButterflyDonglePanelTestingSuite(
         board.disableGPIO()
         sleep(powerBalanceTimeMS)
 
-        if(success)
+        if(success) {
             logger.config("Voltage self test: PASS")
-        else
+            self?.addTestResult(TestResult("Voltage", TestStatus.PASS, startTime, System.currentTimeMillis(), "OK", ""))
+        } else {
             logger.severe("Voltage self test: FAILED")
+            self?.addTestResult(TestResult("Voltage", TestStatus.ERROR, startTime, System.currentTimeMillis(), "FAILED", errorLog.joinToString("\n")))
+        }
     }
 
     private fun testStart() {

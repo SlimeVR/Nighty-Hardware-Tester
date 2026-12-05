@@ -52,6 +52,7 @@ fun main(args: Array<String>) {
     println("Program arguments: ${args.joinToString()}")
 
     val globalLogger = Logger.getLogger("")
+    var dbAccessLogger = globalLogger
     val statusLogger = Logger.getLogger("status")
     val database: RemoteTestingDatabase by lazy {
         RemoteTestingDatabase(
@@ -59,7 +60,7 @@ fun main(args: Array<String>) {
             System.getenv("TESTER_RPC_PASSWORD"),
             System.getenv("TESTER_NAME") ?: "slime-tester-1",
             System.getenv("TESTER_REPORT_TYPE"),
-            globalLogger
+            dbAccessLogger
         )
     }
 
@@ -120,6 +121,7 @@ fun main(args: Array<String>) {
         val deviceLoggers: Array<Logger> = loggers.map { it!! }.toTypedArray()
         val uiGlobalLogger = Logger.getLogger("ui-log")
         uiGlobalLogger.parent = globalLogger
+        dbAccessLogger = uiGlobalLogger
         val testerUi =
             TesterButterflyDongleUI(uiGlobalLogger, deviceLoggers)
         val suite =
@@ -134,6 +136,7 @@ fun main(args: Array<String>) {
         val deviceLoggers: Array<Logger> = loggers.map { it!! }.toTypedArray()
         val uiGlobalLogger = Logger.getLogger("ui-log")
         uiGlobalLogger.parent = globalLogger
+        dbAccessLogger = uiGlobalLogger
         val testerUi =
             TesterButterflyChargerUI(uiGlobalLogger, deviceLoggers)
         val suite =

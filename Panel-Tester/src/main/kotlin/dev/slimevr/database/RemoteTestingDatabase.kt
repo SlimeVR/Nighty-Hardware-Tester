@@ -15,6 +15,7 @@ import java.net.http.HttpTimeoutException
 import java.net.SocketException
 import java.time.Duration
 import java.time.Instant
+import java.util.logging.Level
 import java.util.logging.Logger
 
 class RemoteTestingDatabase(
@@ -22,24 +23,34 @@ class RemoteTestingDatabase(
     val rpc_password: String,
     val testerName: String,
     val testType: String,
-    val globalLogger: Logger
+    val logger: Logger
 ) : TestingDatabase {
 
-    val HTTP_RETRIES = 3
+    companion object {
+        val HTTP_RETRIES = 3
+        val REQUEST_TIMEOUT = Duration.ofSeconds(10)
+        val SELF_REPORT_ID = "SELF"
+    }
 
     val httpClient = HttpClient.newHttpClient()
     val httpRequestBuilder = HttpRequest.newBuilder(URI.create(rpc_url))
-        .timeout(Duration.ofMinutes(1))
+        .timeout(REQUEST_TIMEOUT)
         .header("Content-Type", "application/json")
         .header("Authorization", rpc_password)
 
     override fun sendTestData(device: DeviceTest): String {
-        if(device.deviceId.isBlank())
+        var deviceName = device.deviceId
+        var reportName = testerName
+        if(device.deviceId.isBlank()) {
             return "No ID, not sent"
+        } else if(device.deviceId.contentEquals(SELF_REPORT_ID)) {
+            deviceName = testerName
+            reportName = "self-test"
+        }
         val writer = ObjectMapper().writer().with(SerializationFeature.INDENT_OUTPUT)
-        val body = ApiRequestBody("insert_test_report", toReport(device))
+        val body = ApiRequestBody("insert_test_report", toReport(device, deviceName, reportName))
         val json = writer.writeValueAsString(body)
-        val request = httpRequestBuilder.POST(BodyPublishers.ofString(json)).timeout(Duration.ofSeconds(10)).build()
+        val request = httpRequestBuilder.POST(BodyPublishers.ofString(json)).build()
         var response: HttpResponse<String>? = null
         for(i in 1..HTTP_RETRIES) {
             try {
@@ -47,14 +58,14 @@ class RemoteTestingDatabase(
                 break
             } catch(ex: SocketException) {
                 if(i < HTTP_RETRIES) {
-                    globalLogger.warning("HTTP Timeout: ${ex.message}. Retry... $i")
+                    logger.warning("HTTP Timeout: ${ex.message}. Retry... $i")
                     LogManager.global.info("JSON:\n${json}")
                     continue
                 }
             } catch(ex: Exception) {
                 val exList = arrayOf(HttpTimeoutException::class, SocketException::class)
                 if(i < HTTP_RETRIES && (ex::class in exList)) {
-                    globalLogger.warning("HTTP Timeout: ${ex.message}. Retry... $i")
+                    logger.warning("HTTP Timeout: ${ex.message}. Retry... $i")
                     LogManager.global.info("JSON:\n${json}")
                     continue
                 }
@@ -64,9 +75,13 @@ class RemoteTestingDatabase(
         return "${response!!.statusCode()}: ${response.body()}"
     }
 
-    private fun toReport(device: DeviceTest) = TestReport(
-        device.deviceId,
-        testType,
+    fun isOK(response: String) = response.startsWith("200")
+
+    override fun toString(): String = "Remote DB: Endpoint=$rpc_url, Report=$testType, Tester=$testerName"
+
+    private fun toReport(device: DeviceTest, deviceName: String, reportName: String) = TestReport(
+        deviceName,
+        reportName,
         toTestValues(device),
         testerName,
         if (device.testStatus == TestStatus.PASS) "succeeded" else "failed",
@@ -77,7 +92,7 @@ class RemoteTestingDatabase(
     private fun toTestValues(device: DeviceTest) = device.testsList.map {
         TestReportValue(
             it.testName,
-            it.testName,
+            "-", // No condition provided (minimize data)
             it.endValue.ifEmpty { "<empty>" },
             it.log,
             it.status != TestStatus.PASS,
@@ -92,22 +107,22 @@ class RemoteTestingDatabase(
     )
 
     data class TestReport(
-        val id: String,
-        val type: String,
-        val values: List<TestReportValue>,
-        val tester: String,
-        val state: String,
-        val startedAt: String,
-        val endedAt: String
+        val id: String, // string().trimmed().min(1)
+        val type: String, // string().trimmed().min(1)
+        val values: List<TestReportValue>, // array(TestReportValue)
+        val tester: String, // string().trimmed().min(1)
+        val state: String, // enum(["failed", "succeeded"]).nullish()
+        val startedAt: String, // string().datetime()
+        val endedAt: String, // string().datetime()
     )
 
     data class TestReportValue(
-        val step: String,
-        val condition: String,
-        val value: String,
-        val logs: String?,
-        val failed: Boolean,
-        val startedAt: String,
-        val endedAt: String
+        val step: String, // string().trimmed().min(1)
+        val condition: String, // string().trimmed().min(1)
+        val value: String, // string().trimmed().min(1)
+        val logs: String?, // string().nullable()
+        val failed: Boolean, // boolean()
+        val startedAt: String, // string().datetime()
+        val endedAt: String, // string().datetime()
     )
 }
