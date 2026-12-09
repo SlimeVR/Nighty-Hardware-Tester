@@ -1,6 +1,7 @@
 package dev.slimevr.testing.stage6
 
 import com.fazecast.jSerialComm.SerialPort
+import com.googlecode.lanterna.TextColor
 import dev.slimevr.database.RemoteTestingDatabase
 import dev.slimevr.database.TestedDevicesLocalCache
 import dev.slimevr.database.TestingDatabase
@@ -42,9 +43,12 @@ class ButterflyDonglePanelTestingSuite(
     private val serialEnumTimeoutMS = 5000L
     private val serialOpenTimeMS = 500L
     private val flashTimeoutMS = 60 * 1000L
+    private val suspendTimeoutMs = 1000L
+    private val pingTimeoutMS = 1000L
     private val FLASH_RETRIES = 2
     private val SERIAL_RETRIES = 3
-    private val PING_RETRIES = 5
+    private val SUSPEND_RETRIES = 3
+    private val PING_RETRIES = 6
 
     private val devices = 20
     private val SELF_TEST_ASSERT = true
@@ -234,23 +238,30 @@ class ButterflyDonglePanelTestingSuite(
 
         selfTestDevice.endTest()
 
-        for(db in dbs) {
-            if(db is RemoteTestingDatabase) {
-                val startTime = System.currentTimeMillis()
-                val response = db.sendTestData(selfTestDevice)
-                if(db.isOK(response)) {
-                    selfTestDevice.testsList.clear()
-                    selfTestDevice.testStatus = TestStatus.PASS
-                    logger.config(db.toString())
-                } else {
-                    selfTestDevice.addTestResult(TestResult("Remote", TestStatus.ERROR, startTime, System.currentTimeMillis(), response, ""))
+        if(SUBMIT_RESULTS) {
+            for(db in dbs) {
+                if(db is RemoteTestingDatabase) {
+                    val startTime = System.currentTimeMillis()
+                    val response = db.sendTestData(selfTestDevice)
+                    if(db.isOK(response)) {
+                        selfTestDevice.testsList.clear()
+                        selfTestDevice.testStatus = TestStatus.PASS
+                        logger.config(db.toString())
+                    } else {
+                        selfTestDevice.addTestResult(TestResult("Remote", TestStatus.ERROR, startTime, System.currentTimeMillis(), response, ""))
+                    }
                 }
             }
+        } else {
+            logger.warning("Skip committing test results")
         }
     }
 
     private fun selfTest2(): Boolean {
+        if(testRepeat)
+            return true // Do not perform self-check on retest
         // Enable SWD for self-test
+        logger.info("Self-check...")
         board.swd(true)
         sleep(serialEnumTimeMS)
         val hasSelfUSB = lookupSelfUsbDevices(selfTestDevice)
@@ -258,18 +269,22 @@ class ButterflyDonglePanelTestingSuite(
         selfTestDevice.endTest()
 
         var hasRemote = false
-        for(db in dbs) {
-            if(db is RemoteTestingDatabase) {
-                val startTime = System.currentTimeMillis()
-                val response = db.sendTestData(selfTestDevice)
-                if(db.isOK(response)) {
-                    selfTestDevice.testsList.clear()
-                    selfTestDevice.testStatus = TestStatus.PASS
-                    hasRemote = true
-                } else {
-                    selfTestDevice.addTestResult(TestResult("Remote", TestStatus.ERROR, startTime, System.currentTimeMillis(), response, ""))
+        if(SUBMIT_RESULTS) {
+            for(db in dbs) {
+                if(db is RemoteTestingDatabase) {
+                    val startTime = System.currentTimeMillis()
+                    val response = db.sendTestData(selfTestDevice)
+                    if(db.isOK(response)) {
+                        selfTestDevice.testsList.clear()
+                        selfTestDevice.testStatus = TestStatus.PASS
+                        hasRemote = true
+                    } else {
+                        selfTestDevice.addTestResult(TestResult("Remote", TestStatus.ERROR, startTime, System.currentTimeMillis(), response, ""))
+                    }
                 }
             }
+        } else {
+            hasRemote = true
         }
         return hasSelfUSB && hasRemote
     }
@@ -403,6 +418,7 @@ class ButterflyDonglePanelTestingSuite(
             ui.setID(i, "")
             deviceLoggers[i].info("[${i + 1}] Self-Test")
             board.power(i, SwitchboardStage6.GpioPinMode.USB, true)
+            //ui.setPower(i, TesterButterflyDongleUI.POWER_5V, TextColor.ANSI.YELLOW)
             sleep(10) // Minimize surge current
         }
         for (i in 0 until devices) {
@@ -427,11 +443,13 @@ class ButterflyDonglePanelTestingSuite(
             }
         }
         board.disableGPIO()
+        //(0 until devices).forEach { ui.setPower(it, TesterButterflyDongleUI.POWER_NONE) }
         sleep(powerBalanceTimeMS)
 
         // Test 3V3
         for (i in 0 until devices) {
             board.power(i, SwitchboardStage6.GpioPinMode.V3V3, true)
+            //ui.setPower(i, TesterButterflyDongleUI.POWER_3V, TextColor.ANSI.YELLOW)
             sleep(10) // Minimize surge current
         }
         for (i in 0 until devices) {
@@ -448,6 +466,7 @@ class ButterflyDonglePanelTestingSuite(
             }
         }
         board.disableGPIO()
+        //(0 until devices).forEach { ui.setPower(it, TesterButterflyDongleUI.POWER_NONE) }
         sleep(powerBalanceTimeMS)
 
         if(success) {
@@ -541,6 +560,7 @@ class ButterflyDonglePanelTestingSuite(
             }
             device.logger.info("[${device.deviceNum + 1}] -=Power=-")
             board.power(device.deviceNum, SwitchboardStage6.GpioPinMode.V3V3, true)
+            //ui.setPower(device.deviceNum, TesterButterflyDongleUI.POWER_3V, TextColor.ANSI.YELLOW)
             showStatus(device, TestStatus.NOT_UPDATED)
             sleep(10) // Minimize surge current
         }
@@ -560,6 +580,7 @@ class ButterflyDonglePanelTestingSuite(
             }
 
             board.power(device.deviceNum, SwitchboardStage6.GpioPinMode.V3V3, false)
+            //ui.setPower(device.deviceNum, TesterButterflyDongleUI.POWER_NONE)
         }
 
         // Test USB 5V
@@ -567,6 +588,7 @@ class ButterflyDonglePanelTestingSuite(
             if (shouldSkipDevice(device.deviceNum) || !isDeviceInTesting(device) || !device.powerTestRequired)
                 continue
             board.power(device.deviceNum, SwitchboardStage6.GpioPinMode.USB, true)
+            //ui.setPower(device.deviceNum, TesterButterflyDongleUI.POWER_5V, TextColor.ANSI.YELLOW)
             showStatus(device, TestStatus.NOT_UPDATED)
             sleep(10) // Minimize surge current
         }
@@ -600,6 +622,7 @@ class ButterflyDonglePanelTestingSuite(
             }
 
             board.power(device.deviceNum, SwitchboardStage6.GpioPinMode.USB, false)
+            //ui.setPower(device.deviceNum, TesterButterflyDongleUI.POWER_NONE)
         }
 
         board.disableGPIO()
@@ -623,6 +646,13 @@ class ButterflyDonglePanelTestingSuite(
         }
     }
 
+    private val toRegEx = { s: String -> ".*$s.*".toRegex(RegexOption.IGNORE_CASE) }
+    private val flahsSuccess = listOf("Verified OK").map(toRegEx).toTypedArray()
+    private val flashFails = listOf(
+        "unable to find a matching CMSIS-DAP device",
+        "Error connecting DP", "Programming Failed", "Verify Failed", "Unable to reset target"
+    ).map(toRegEx).toTypedArray()
+
     fun flashDevices() {
         if(FLASH_DEVICES) {
             logger.info("Flashing")
@@ -632,27 +662,11 @@ class ButterflyDonglePanelTestingSuite(
         }
 
         board.swd(true)
-
-        for (i in 0 until devices) {
-            val device = deviceTests[i]
-            if (shouldSkipDevice(device.deviceNum) || !isDeviceInTesting(device))
-                continue
-
-            board.power(i, SwitchboardStage6.GpioPinMode.V3V3, true)
-            sleep(10) // Minimize surge current
-        }
-
         // Wait SWD programmers boot and enumerate
         sleep(serialEnumTimeMS / 2)
 
         val swd1 = ProgrammerService("SWD1", serial = probeSerials[0], threadsCount = 5)
         val swd2 = ProgrammerService("SWD2", serial = probeSerials[1], threadsCount = 5)
-
-        val toRegEx = {s: String -> ".*$s.*".toRegex(RegexOption.IGNORE_CASE)}
-        val successStrings = listOf("Verified OK").map(toRegEx).toTypedArray()
-        val failStrings = listOf("unable to find a matching CMSIS-DAP device",
-            "Error connecting DP", "Programming Failed", "Verify Failed", "Unable to reset target").map(toRegEx).toTypedArray()
-
         val imageFile = if(testEraseFlash) emptyFile else firmwareFile
 
         for (device in deviceTests) {
@@ -676,12 +690,17 @@ class ButterflyDonglePanelTestingSuite(
                     throw ArrayIndexOutOfBoundsException()
                 val gdbPort = 3333 + device.deviceNum * 2
                 val task: () -> TestStatus = {
+
+                    board.power(device.deviceNum, SwitchboardStage6.GpioPinMode.V3V3, true)
+                    //ui.setPower(device.deviceNum, TesterButterflyDongleUI.POWER_3V, TextColor.ANSI.YELLOW)
+                    sleep(10) // Minimize surge current
+
                     showStatus(device, TestStatus.NOT_UPDATED)
                     device.testStatus = TestStatus.TESTING
                     val startTime = System.currentTimeMillis()
                     val flashAction = ExecuteCommandAction(
                         "Flash firmware",
-                        successStrings, failStrings,
+                        flahsSuccess, flashFails,
                         "sh flash.sh ${swd.serial} $itf $imageFile $gdbPort",
                         timeout = flashTimeoutMS,
                         logFilter = openocdLogFilter
@@ -696,6 +715,10 @@ class ButterflyDonglePanelTestingSuite(
                     if(testEraseFlash && flashResult.status != TestStatus.ERROR) {
                         showStatus(device, TestStatus.RETESTED)
                     }
+
+                    board.power(device.deviceNum, SwitchboardStage6.GpioPinMode.V3V3, false)
+                    //ui.setPower(device.deviceNum, TesterButterflyDongleUI.POWER_NONE)
+
                     flashResult.status
                 }
                 swd.add(task)
@@ -732,7 +755,11 @@ class ButterflyDonglePanelTestingSuite(
         for (device in deviceTests) {
             if (shouldSkipDevice(device.deviceNum) || !isDeviceInTesting(device))
                 continue
+            if (!device.powerTestRequired) {
+                device.logger.info("[${device.deviceNum + 1}] Power already tested")
+            }
             board.power(device.deviceNum, SwitchboardStage6.GpioPinMode.USB, true)
+            //ui.setPower(device.deviceNum, TesterButterflyDongleUI.POWER_5V, TextColor.ANSI.YELLOW)
             showStatus(device, TestStatus.NOT_UPDATED)
             sleep(10) // Minimize surge current
         }
@@ -742,9 +769,8 @@ class ButterflyDonglePanelTestingSuite(
         for (device in deviceTests) {
             if (shouldSkipDevice(device.deviceNum) || !isDeviceInTesting(device))
                 continue
-            if(!device.powerTestRequired) {
-                device.logger.info("[${device.deviceNum + 1}] Power already tested")
-            }
+            if(!device.powerTestRequired)
+                continue
 
             // Detect over-current event
             val powerFailure = board.is5vFaultAsserted(device.deviceNum)
@@ -762,66 +788,147 @@ class ButterflyDonglePanelTestingSuite(
 
             device.powerTestRequired = powerFailure || vBusResult.status != TestStatus.PASS
 
-            if(device.testStatus == TestStatus.ERROR) {
-                board.power(device.deviceNum, SwitchboardStage6.GpioPinMode.USB, false)
-            } else {
-                // Keep USB power
-                device.powerTestRequired = false // Do not retest power
-            }
+            board.power(device.deviceNum, SwitchboardStage6.GpioPinMode.USB, false)
+            //ui.setPower(device.deviceNum, TesterButterflyDongleUI.POWER_NONE)
         }
+
+        board.disableGPIO()
+        sleep(powerBalanceTimeMS)
     }
 
     private var waitForDongleScan = true
 
+    // Limit number of USB tested devices at the same time
+    // Dongle is performing auto-scan after power on and then may auto-pair any orphan tracker closeby
+    // We have to send suspend command to the dongles under the test to avoid that
+    // But the current implementation work with a single port one-by-one, so latest dongles may finish the scan before we get to them
+    private val DEVICE_PER_PART = 2
+    private val PARTS = devices / DEVICE_PER_PART
+    private val PARTS_MAX = if(PARTS * DEVICE_PER_PART == devices) PARTS - 1 else PARTS // Round up
+
+    fun getPairIdx(device: DeviceTest) = device.deviceNum / DEVICE_PER_PART
+
     fun enumerateAndTestDevices() {
         for(i in 1..SERIAL_RETRIES) {
-            if(i > 1) {
+            if (i > 1) {
                 logger.warning("Retry...${i - 1}")
                 // Power cycle
                 board.disableGPIO()
+                //deviceTests.forEach { ui.setPower(it.deviceNum, TesterButterflyDongleUI.POWER_NONE) }
                 sleep(powerBalanceTimeMS)
-
+            }
+            parts@ for(partIdx in 0..PARTS_MAX) {
                 // Power up USB 5V
                 for (device in deviceTests) {
-                    if (shouldSkipDevice(device.deviceNum) || !isDeviceInTesting(device))
+                    if(partIdx != getPairIdx(device))
+                        continue
+                    if (shouldSkipDevice(device.deviceNum) || !isDeviceInTesting(device) || !device.radioTestRequired)
                         continue
                     board.power(device.deviceNum, SwitchboardStage6.GpioPinMode.USB, true)
+                    //ui.setPower(device.deviceNum, TesterButterflyDongleUI.POWER_5V, TextColor.ANSI.YELLOW)
+
+                    // device.lastBootTime = System.currentTimeMillis()
+                    // deviceLoggers[device.deviceNum].warning("[${device.deviceNum + 1}] Power: on") // XXX
+
                     showStatus(device, TestStatus.NOT_UPDATED)
                     sleep(10) // Minimize surge current
                 }
                 sleep(powerBalanceTimeMS)
-            }
-            waitForDongleScan = true
-            if (!enumerateSerialDevices(i))
-                break
-            if (!hasUnfailedDevicesOnChannel())
-                return
 
-            logger.info("Testing devices...")
-            for (device in deviceTests) {
-                if (shouldSkipDevice(device.deviceNum))
-                    continue
-                if (!isDeviceInTesting(device) || device.serialPort == null) {
-                    if (device.testStatus == TestStatus.ERROR || device.serialPort == null) {
-                        LogManager.global.warning("[${device.deviceNum + 1}] Skipped due to previous error")
+                if (!enumerateSerialDevices(partIdx, i) || !hasUnfailedDevicesOnChannel(partIdx))
+                    continue@parts // Nothing to test
+
+                if(i == 1)
+                    logger.info("Testing devices...")
+                for (device in deviceTests) {
+                    if (partIdx != getPairIdx(device))
+                        continue
+                    if (shouldSkipDevice(device.deviceNum))
+                        continue
+                    if (!isDeviceInTesting(device) || device.serialPort == null) {
+                        if (device.testStatus == TestStatus.ERROR) {
+                            LogManager.global.warning("[${device.deviceNum + 1}] Skipped due to previous error")
+                        }
+                        continue
                     }
-                    continue
+                    if(!device.radioTestRequired) {
+                        logger.info("[${device.deviceNum + 1}] Device already tested")
+                        continue
+                    }
+                    testDevice(device, i)
+
+                    serialManager.closePort(device.serialPort!!)
+                    board.power(device.deviceNum, SwitchboardStage6.GpioPinMode.USB, false)
+                    //ui.setPower(device.deviceNum, TesterButterflyDongleUI.POWER_NONE)
+
+                    // if(device.lastBootTime != -1L) {
+                    //     val runTime = System.currentTimeMillis() - device.lastBootTime
+                    //     LogManager.global.warning("[${device.deviceNum + 1}] RUNTIME: $runTime ms")
+                    //     device.lastBootTime = -1L
+                    // }
+                    // deviceLoggers[device.deviceNum].warning("[${device.deviceNum + 1}] Power: off") // XXX
                 }
-                if(!device.radioTestRequired) {
-                    logger.info("[${device.deviceNum + 1}] Device already tested")
-                    continue
-                }
-                testDevice(device, device.serialPort!!, i)
+                clearSerial()
             }
-            clearSerial()
         }
         board.disableGPIO()
+        //deviceTests.forEach {ui.setPower(it.deviceNum, TesterButterflyDongleUI.POWER_NONE)}
     }
 
-    private fun enumerateSerialDevices(retry: Int): Boolean {
+    private val suspendResultSuccess = arrayOf("Suspending radio communications.*".toRegex())
+    private val suspendResultFail = arrayOf("Unknown command".toRegex())
+
+    private fun suspendDeviceRadio(device: DeviceTest): Boolean {
+        retrySuspend@ for (i in 1..SUSPEND_RETRIES) {
+            if (device.sendSerialCommand("suspend    ")) {
+                val suspendAction = SerialMatchingAction("Suspend Radio", suspendResultSuccess, suspendResultFail, device, suspendTimeoutMs)
+                val startTime = System.currentTimeMillis()
+                val suspendResult = suspendAction.action("", "", startTime)
+
+                if(suspendResult.status == TestStatus.PASS)
+                    return true
+                if (device.serialDisconnected)
+                    return false // Serial error
+                if (i < SUSPEND_RETRIES)
+                    continue@retrySuspend
+                return false
+            } else {
+                return false // Serial error
+            }
+        }
+        return false
+    }
+
+    // private val clearResultSuccess = arrayOf("NVS Reset.*".toRegex())
+    // private val clearResultFail = arrayOf("Unknown command".toRegex())
+
+    // private fun clearPairedList(device: DeviceTest): Boolean {
+    //     retryClear@ for (i in 1..SUSPEND_RETRIES) {
+    //         if (device.sendSerialCommand("clear    ")) {
+    //             val clearAction = SerialMatchingAction("Clear paired", clearResultSuccess, clearResultFail, device, clearTimeoutMs)
+    //             val startTime = System.currentTimeMillis()
+    //             val clearResult = clearAction.action("", "", startTime)
+
+    //             if (clearResult.status == TestStatus.PASS)
+    //                 return true
+    //             if (device.serialDisconnected)
+    //                 return false // Serial error
+    //             if (i < SUSPEND_RETRIES)
+    //                 continue@retryClear
+    //             return false
+    //         } else {
+    //             return false // Serial error
+    //         }
+    //     }
+    //     return false
+    // }
+
+    private fun enumerateSerialDevices(partIdx: Int, retry: Int): Boolean {
         var portsCount = 0
         for (device in deviceTests) {
-            if (shouldSkipDevice(device.deviceNum) || !isDeviceInTesting(device))
+            if(partIdx != getPairIdx(device))
+                continue
+            if (shouldSkipDevice(device.deviceNum) || !isDeviceInTesting(device) || !device.radioTestRequired)
                 continue
             if(device.deviceId.isEmpty()) {
                 showStatus(device, TestStatus.NOT_UPDATED)
@@ -868,8 +975,11 @@ class ButterflyDonglePanelTestingSuite(
             ui.setUSB(device.deviceNum, it.systemPortName)
         }
         deviceTests.forEach {
-            if (shouldSkipDevice(it.deviceNum) || !isDeviceInTesting(it))
+            if(partIdx != getPairIdx(it))
                 return@forEach
+            if (shouldSkipDevice(it.deviceNum) || !isDeviceInTesting(it) || !it.radioTestRequired)
+                return@forEach
+
             val connectTest = if (it.serialPort == null) {
                 actionSerialFound.action(false, "Serial port not found", startTime)
             } else {
@@ -879,9 +989,21 @@ class ButterflyDonglePanelTestingSuite(
             connectTest.setOkOnPass()
             addResult(it, connectTest)
             if(connectTest.status == TestStatus.ERROR) {
+                // Power off to avoid auto-binding
+                board.power(it.deviceNum, SwitchboardStage6.GpioPinMode.USB, false)
+                //ui.setPower(it.deviceNum, TesterButterflyDongleUI.POWER_NONE)
+
+                // if (it.lastBootTime != -1L) {
+                //     val runTime = System.currentTimeMillis() - it.lastBootTime
+                //     LogManager.global.warning("[${it.deviceNum + 1}] RUNTIME: $runTime ms")
+                //     it.lastBootTime = -1L
+                // }
+                // deviceLoggers[it.deviceNum].warning("[${it.deviceNum + 1}] Power: off") // XXX
+
                 if(retry < SERIAL_RETRIES) {
                     it.logger.warning("Retry...$retry")
                     LogManager.global.warning("[${it.deviceNum + 1}] Port not found. Retry...$retry")
+                    it.deviceId = "" // Force to enumerate
                     it.testStatus = TestStatus.TESTING
                     showStatus(it, TestStatus.PORT_ERROR)
                 }
@@ -892,29 +1014,47 @@ class ButterflyDonglePanelTestingSuite(
         return true
     }
 
-    fun testDevice(device: DongleDeviceTest, port: SerialPort, retry: Int) {
+    fun testDevice(device: DongleDeviceTest, retry: Int) {
         //device.logger.info("[${device.deviceNum + 1}] Access ${port.systemPortName}")
         showStatus(device, TestStatus.NOT_UPDATED)
         device.flushSerialIO = false // Prevent Rpi3 freeze
         val startTime = System.currentTimeMillis()
-        if(serialManager.openPort(port, device)) {
+        if(serialManager.openPort(device.serialPort!!, device)) {
             //device.logger.info("[${device.deviceNum + 1}] Port opened")
             sleep(serialOpenTimeMS)
 
-            // For now dongle can't ping before finished with channels scanning
-            // We need to be sure each dongle finished the scan, otherwise we will spend all retries on short timeouts instead real pings
-            waitForDongleScan = true // Force to wait channel scan first
-            if(waitForDongleScan) {
-                //logger.info("[${device.deviceNum + 1}] Wating dongle to finish scan")
-                waitDongleScanFinish(device)
-                waitForDongleScan = false
+            // While dongle is starting with channels scanning
+            // We rush to send suspend command to avoid accidentally auto-paring for any trackers are testing nearby
+            LogManager.global.warning("[${device.deviceNum + 1}] Suspending device radio...")
+            if(!suspendDeviceRadio(device)) {
+                if (retry < SERIAL_RETRIES) {
+                    LogManager.global.warning("[${device.deviceNum + 1}] Can't suspend the device. Retry...$retry")
+                    device.testStatus = TestStatus.TESTING
+                    showStatus(device, TestStatus.PORT_ERROR)
+                    return
+                } else {
+                    deviceLoggers[device.deviceNum].severe("[${device.deviceNum + 1}] Can't suspend the device.")
+                    LogManager.global.warning("[${device.deviceNum + 1}] Can't suspend the device.")
+                    device.testStatus = TestStatus.ERROR
+                    showStatus(device, TestStatus.ERROR)
+                    return
+                }
+            } else {
+                // Indicate radio is suspended
+                //ui.setPower(device.deviceNum, color = TextColor.ANSI.GREEN)
+                // if (device.lastBootTime != -1L) {
+                //     val runTime = System.currentTimeMillis() - device.lastBootTime
+                //     LogManager.global.warning("[${device.deviceNum + 1}] RUNTIME: before syspend $runTime ms")
+                //     device.lastBootTime = -1L
+                // }
+                // deviceLoggers[device.deviceNum].warning("[${device.deviceNum + 1}] Power: Radio suspended") // XXX
             }
-            //device.logger.info("[${device.deviceNum + 1}] Sending info command...")
+
+            LogManager.global.info("[${device.deviceNum + 1}] Sending info command...")
             if (device.sendSerialCommand("info    ")) {
                 getDeviceInfo(device, retry)
 
                 if(device.serialDisconnected) {
-                    serialManager.closePort(port)
                     if(retry < SERIAL_RETRIES) {
                         LogManager.global.warning("[${device.deviceNum + 1}] Port disconnected. Retry...$retry")
                         device.testStatus = TestStatus.TESTING
@@ -922,12 +1062,10 @@ class ButterflyDonglePanelTestingSuite(
                         return
                     }
                 }
-                serialManager.closePort(port)
             } else {
                 // Failed to send command means either device is disconnected
                 // or native exception (example SerialPortTimeoutException) that
                 // means port is not operable and we need to reopen it again
-                serialManager.closePort(port)
                 if(retry < SERIAL_RETRIES) {
                     LogManager.global.warning("[${device.deviceNum + 1}] Can't send serial command. Retry...$retry")
                     device.testStatus = TestStatus.TESTING
@@ -938,20 +1076,19 @@ class ButterflyDonglePanelTestingSuite(
                 addResult(device, result)
             }
         } else {
-            serialManager.closePort(port)
             if(retry < SERIAL_RETRIES) {
                 LogManager.global.warning("[${device.deviceNum + 1}] Can't open port. Retry...$retry")
                 device.testStatus = TestStatus.TESTING
                 showStatus(device, TestStatus.PORT_ERROR)
                 return
             }
-            val flashResult = failSerialOpened.action("Can't open port. Error ${port.lastErrorCode}", startTime)
+            val flashResult = failSerialOpened.action("Can't open port. Error ${device.serialPort!!.lastErrorCode}", startTime)
             addResult(device, flashResult)
         }
     }
 
-    val waitScanResultSuccess = arrayOf("Found an empty channel .*".toRegex()) // Scan mode finished
-    val waitScanResultFail = arrayOf("Initialized ESB, TX mode ch .*".toRegex()) // Normal mode
+    private val waitScanResultSuccess = arrayOf("Found an empty channel .*".toRegex()) // Scan mode finished
+    private val waitScanResultFail = arrayOf("Initialized ESB, TX mode ch .*".toRegex()) // Normal mode
 
     fun waitDongleScanFinish(device: DongleDeviceTest): Boolean {
         val scanAction = SerialMatchingAction("Channels Scan", waitScanResultSuccess, waitScanResultFail, device, 30_000)
@@ -988,18 +1125,19 @@ class ButterflyDonglePanelTestingSuite(
 
             device.deviceId = infoResult.matchLog("Device address: ([a-zA-Z0-9:]+)")?.get(1)?.uppercase() ?: ""
             ui.setID(device.deviceNum, device.deviceId)
-
-            // Ping the dongle
-            checkDonglePing(device, retry)
         } else {
             if(retry < SERIAL_RETRIES) {
                 LogManager.global.warning(infoResult.log)
                 LogManager.global.warning("[${device.deviceNum + 1}] Serial response failed. Retry...$retry")
+                device.deviceId = "" // Force to enumerate
                 device.testStatus = TestStatus.TESTING
                 showStatus(device, TestStatus.PORT_ERROR)
                 return // to external retry loop
             }
+            return // to external retry loop
         }
+        // Ping the dongle
+        checkDonglePing(device, retry)
     }
 
     private val pongResultSuccess = arrayOf("PONG packet received .*".toRegex())
@@ -1013,33 +1151,8 @@ class ButterflyDonglePanelTestingSuite(
             // }
             val startTime = System.currentTimeMillis()
             if (device.sendSerialCommand("ping ${dongle.deviceId} ${dongle.channel}    ")) {
-                val waitPongResult = SerialMatchingAction("Ping", pongResultSuccess, pongResultFail, device, 1000)
+                val waitPongResult = SerialMatchingAction("Ping", pongResultSuccess, pongResultFail, device, pingTimeoutMS)
                 val pongResult = waitPongResult.action("", "", startTime)
-                if(device.serialDisconnected) {
-                    if(retry < SERIAL_RETRIES) {
-                        device.deviceId = "" // Force to enumerate
-                        showStatus(device, TestStatus.PORT_ERROR)
-                        return // to external retry loop
-                    }
-                    addResult(device, pongResult)
-                }
-                if(pongResult.endValue.lowercase().startsWith("timeout")) {
-                    //LogManager.global.warning(pongResult.log)
-                    // Dongle can miss ping packet, so it is OK to retry again
-                    if(i < PING_RETRIES) {
-                        LogManager.global.warning("[${device.deviceNum + 1}] Pong response timeout. Retry...$i")
-                        showStatus(device, TestStatus.PORT_ERROR)
-                        continue@retryPing
-                    }
-                    // if(retry < SERIAL_RETRIES) {
-                    //     LogManager.global.warning("[${device.deviceNum + 1}] Pong response timeout. Retry serial...$retry")
-                    //     device.deviceId = "" // Force to enumerate
-                    //     device.testStatus = TestStatus.TESTING // Retry again
-                    //     showStatus(device, TestStatus.PORT_ERROR)
-                    //     return
-                    // }
-                    addResult(device, pongResult)
-                }
                 pongResult.setOkOnPass()
                 if(pongResult.status == TestStatus.PASS) {
                     val match = pongResult.matchLog("PONG packet received from ([a-zA-Z0-9:]+), RSSI ([0-9]+)")
@@ -1057,37 +1170,47 @@ class ButterflyDonglePanelTestingSuite(
                     if(result.status == TestStatus.ERROR) {
                         if(i < PING_RETRIES) {
                             LogManager.global.warning("[${device.deviceNum + 1}] Failed radio test. Retry...$i")
+                            device.testStatus = TestStatus.TESTING
                             showStatus(device, TestStatus.ERROR)
                             continue@retryPing
                         }
-                        // if(retry < SERIAL_RETRIES) {
-                        //     LogManager.global.warning("[${device.deviceNum + 1}] Failed radio test. Retry serial...$retry")
-                        //     device.deviceId = "" // Force to enumerate
-                        //     device.testStatus = TestStatus.TESTING // Retry again
-                        //     showStatus(device, TestStatus.PORT_ERROR)
-                        //     return
-                        // }
                     }
-                    if(pongOk)
+                    if(pongOk) {
+                        showStatus(device, TestStatus.TESTING)
                         device.radioTestRequired = false
-
+                    }
                     addResult(device, pongResult)
                     addResult(device, result)
                 } else {
+                    if (device.serialDisconnected) {
+                        if (retry < SERIAL_RETRIES) {
+                            LogManager.global.warning("[${device.deviceNum + 1}] Port disconnected. Retry...$i")
+                            device.deviceId = "" // Force to enumerate
+                            device.testStatus = TestStatus.TESTING
+                            showStatus(device, TestStatus.PORT_ERROR)
+                            return // to external retry loop
+                        }
+                        addResult(device, pongResult) // ERROR
+                        return // to external retry loop
+                    }
+                    if (pongResult.endValue.lowercase().startsWith("timeout")) {
+                        //LogManager.global.warning(pongResult.log)
+                        // Dongle can miss ping packet, so it is OK to retry again
+                        if (i < PING_RETRIES) {
+                            LogManager.global.warning("[${device.deviceNum + 1}] Pong response timeout. Retry...$i")
+                            device.testStatus = TestStatus.TESTING
+                            showStatus(device, TestStatus.PORT_ERROR)
+                            continue@retryPing
+                        }
+                    }
                     if(i < PING_RETRIES) {
                         LogManager.global.warning("[${device.deviceNum + 1}] Pong response error. Retry...$i")
+                        device.testStatus = TestStatus.TESTING
                         showStatus(device, TestStatus.ERROR)
                         continue@retryPing
                     }
-                    // if(retry < SERIAL_RETRIES) {
-                    //     LogManager.global.warning("[${device.deviceNum + 1}] Pong response error. Retry serial...$retry")
-                    //     device.deviceId = "" // Force to enumerate
-                    //     device.testStatus = TestStatus.TESTING // Retry again
-                    //     showStatus(device, TestStatus.PORT_ERROR)
-                    //     return
-                    // }
                     //LogManager.global.warning(pongResult.log)
-                    addResult(device, pongResult)
+                    addResult(device, pongResult) // ERROR
                 }
                 break@retryPing
             } else {
@@ -1096,6 +1219,7 @@ class ButterflyDonglePanelTestingSuite(
                 // means port is not operable and we need to reopen it again
                 if(device.serialDisconnected) {
                     if(retry < SERIAL_RETRIES) {
+                        LogManager.global.warning("[${device.deviceNum + 1}] Port disconnected. Retry...$retry")
                         device.deviceId = "" // Force to enumerate
                         device.testStatus = TestStatus.TESTING
                         showStatus(device, TestStatus.PORT_ERROR)
@@ -1110,7 +1234,7 @@ class ButterflyDonglePanelTestingSuite(
                     return // to external retry loop
                 }
                 val result = failSendPingCommand.action("Serial command error", startTime)
-                addResult(device, result)
+                addResult(device, result) // ERROR
             }
         }
     }
@@ -1152,8 +1276,12 @@ class ButterflyDonglePanelTestingSuite(
                 }
                 ok = false
             } else if (device.testStatus != TestStatus.RETESTED) {
-                device.testStatus = TestStatus.PASS
-                ui.setStatus(device.deviceNum, TestStatus.PASS)
+                if(device.testStatus == TestStatus.TESTING) {
+                    device.testStatus = TestStatus.PASS
+                    ui.setStatus(device.deviceNum, TestStatus.PASS)
+                } else {
+                    logger.severe("[${device.deviceNum + 1}] Unexpected status {$device.testStatus}")
+                }
             }
             device.serialPort?.let { serialManager.closePort(it) }
         }
@@ -1169,10 +1297,10 @@ class ButterflyDonglePanelTestingSuite(
             //val msgPrefix = "[${device.deviceNum + 1}]$deviceId"
             when(device.testStatus) {
                 TestStatus.PASS -> {
-                    deviceLoggers[device.deviceNum].config("[${device.deviceNum + 1}] TEST PASS")
+                    deviceLoggers[device.deviceNum].config("[${device.deviceNum + 1}] << TEST PASS >>")
                 }
                 TestStatus.ERROR -> {
-                    deviceLoggers[device.deviceNum].severe("[${device.deviceNum + 1}] FAILED")
+                    deviceLoggers[device.deviceNum].severe("[${device.deviceNum + 1}] << FAILED >>")
                     for (test in device.testsList) {
                         if (test.status == TestStatus.ERROR) {
                             var msg = "[${device.deviceNum + 1}] $test"
@@ -1223,9 +1351,11 @@ class ButterflyDonglePanelTestingSuite(
         }
     }
 
-    private fun hasUnfailedDevicesOnChannel(): Boolean {
+    private fun hasUnfailedDevicesOnChannel(partIdx: Int): Boolean {
         for (d in 0 until devices) {
-            if (shouldSkipDevice(d) || !isDeviceInTesting(deviceTests[d]))
+            if (partIdx != getPairIdx(deviceTests[d]))
+                continue
+            if (shouldSkipDevice(d) || !isDeviceInTesting(deviceTests[d]) || !deviceTests[d].radioTestRequired)
                 continue
             if (deviceTests[d].testStatus != TestStatus.ERROR)
                 return true

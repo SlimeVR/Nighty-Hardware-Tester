@@ -102,8 +102,13 @@ via Serial commands:
 	Gradle for Java
 	Kotlin Debug
 
-3. Put files from `Panel-Tester/deploy/dot_vscode` to `Panel-Tester/.vscode`
+2. Put files from `Panel-Tester/deploy/dot_vscode` to `Panel-Tester/.vscode`
 
-4. Use `Upload to Remote` launch to build and deploy to the target host
+3. Use `Upload to Remote` launch to build and deploy to the target host
+
+4. If Gradle build failed on :compileKotlin showing compiler doesn't support JDK version
+	e: java.lang.IllegalArgumentException: 25.0.4.1
+Enforce JDK path in project (Panel-Tester/gradle.properties) or system-wise (C:/Users/%USERNAME%/.gradle/gradle.properties)
+	org.gradle.java.home=C:/Program Files/Java/jdk-17
 
 5. `Remote Launch and Debug` can be used to embedded debugging on the target. But it is EXTREMELY slow.

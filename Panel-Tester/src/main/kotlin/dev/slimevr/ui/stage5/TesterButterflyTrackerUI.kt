@@ -172,6 +172,7 @@ class TesterButterflyTrackerUI(
 
     fun setStatus(device: Int, status: TestStatus) {
         testedDevicesUI[device].statusColorPanel.color = status.color
+        testedDevicesUI[device].statusColorPanel.invalidate()
     }
 
     fun setID(device: Int, id: String) {
@@ -186,6 +187,7 @@ class TesterButterflyTrackerUI(
         for (deviceUI in testedDevicesUI) {
             deviceUI.idLabel.text = ""
             deviceUI.statusColorPanel.color = TestStatus.DISCONNECTED.color
+            deviceUI.statusColorPanel.invalidate()
         }
     }
 }

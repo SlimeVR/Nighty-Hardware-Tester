@@ -20,4 +20,6 @@ class DongleDeviceTest: DeviceTest
     var bestRssi: Int = RSSI_INVALID
     var powerTestRequired = true
     var radioTestRequired = true
+
+    //var lastBootTime = -1L
 }

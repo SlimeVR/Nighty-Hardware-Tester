@@ -10,5 +10,6 @@ data class TestingDeviceUI(
     var statusColorPanel: EmptySpace,
     var idLabel: Label,
     var usbLabel: Label,
-    var logLabel: SlimyLabel? = null
+    var logLabel: SlimyLabel? = null,
+    val powerLabel: Label? = null,
 )

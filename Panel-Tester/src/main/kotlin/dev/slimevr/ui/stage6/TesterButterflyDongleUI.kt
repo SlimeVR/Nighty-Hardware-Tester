@@ -31,6 +31,12 @@ class TesterButterflyDongleUI (
     val secondRowLabel: Label
     var secondRow = false
 
+    companion object {
+        const val POWER_NONE: String = " "
+        const val POWER_3V: String = "3"
+        const val POWER_5V: String = "5"
+    }
+
     init {
         LogManager.removeNonFileHandlers()
         // Setup terminal and screen layers
@@ -68,28 +74,40 @@ class TesterButterflyDongleUI (
         )
         for (i in panel) {
             val testerPanel = Panel()
-            val statusColorPanel = EmptySpace(TestStatus.DISCONNECTED.color,
-                TerminalSize.ONE)
+            val innerStatusPanel = Panel(GridLayout(2)
+                    .apply {
+                        horizontalSpacing = 0
+                        leftMarginSize = 0
+                        rightMarginSize = 0
+                    })
+            val statusColorPanel = EmptySpace(TestStatus.DISCONNECTED.color, TerminalSize.ONE)
+            //innerStatusPanel.addComponent(statusColorPanel, GridLayout.createHorizontallyFilledLayoutData())
+            //val powerLabel = Label("_").setSize(TerminalSize.ONE)
+            //innerStatusPanel.addComponent(powerLabel,
+            //    GridLayout.createLayoutData(GridLayout.Alignment.END, GridLayout.Alignment.CENTER, false, false, 1, 1))
+            innerStatusPanel.addComponent(statusColorPanel, GridLayout.createHorizontallyFilledLayoutData())
+
             val idLabel = Label("Board $i").setSize(TerminalSize.ONE)
             testerPanel.setLayoutManager(GridLayout(1)
                 .apply{
                     leftMarginSize = 0
                     rightMarginSize = 0
                 })
-            testerPanel.addComponent(statusColorPanel, GridLayout.createHorizontallyFilledLayoutData())
+            testerPanel.addComponent(innerStatusPanel, GridLayout.createHorizontallyFilledLayoutData())
             testerPanel.addComponent(idLabel, GridLayout.createHorizontallyEndAlignedLayoutData(1))
             val usbLabel = Label("").setSize(TerminalSize.ONE)
             testerPanel.addComponent(usbLabel, GridLayout.createHorizontallyEndAlignedLayoutData(1))
 
             val logLabel = SlimyLabel("")
+            //logLabel.setBackgroundColor(TextColor.ANSI.BLUE)
             val deviceLogHandler = LabelLogHandler(logLabel, 20)
             deviceLogHandler.formatter = OnlyTextLogFormatter()
             deviceLoggers[i - 1].addHandler(deviceLogHandler)
             //deviceLoggers[i - 1].useParentHandlers = false
-            logLabel.setSize(TerminalSize(20, 21))
+            logLabel.setPreferredSize(TerminalSize(20, 21))
 
             testerPanel.addComponent(logLabel,
-                GridLayout.createLayoutData(GridLayout.Alignment.FILL, GridLayout.Alignment.CENTER, true, true, 1, 1)
+                GridLayout.createLayoutData(GridLayout.Alignment.BEGINNING, GridLayout.Alignment.BEGINNING, true, true, 1, 1)
             )
 
             mainPanel.addComponent(
@@ -98,13 +116,13 @@ class TesterButterflyDongleUI (
             )
 
             handlers[i - 1] = deviceLogHandler
-            devices[i - 1] = TestingDeviceUI(i, testerPanel, statusColorPanel, idLabel, usbLabel, logLabel)
+            devices[i - 1] = TestingDeviceUI(i, testerPanel, statusColorPanel, idLabel, usbLabel, logLabel, powerLabel = null)
         }
         testedDevicesUI = devices.map { it!! }.toTypedArray()
         deviceLogHandlers = handlers.map { it!! }.toTypedArray()
 
         val logLabel = SlimyLabel("")
-        logLabel.setSize(TerminalSize(20, 12))
+        logLabel.setPreferredSize(TerminalSize(20, 12))
         fullLogHandler = LabelLogHandler(logLabel, 100)
         fullLogHandler.formatter = LabelLogFormatter()
         globalLogger.addHandler(fullLogHandler)
@@ -169,6 +187,7 @@ class TesterButterflyDongleUI (
 
     fun setStatus(device: Int, status: TestStatus) {
         testedDevicesUI[device].statusColorPanel.color = status.color
+        testedDevicesUI[device].statusColorPanel.invalidate()
     }
 
     fun setID(device: Int, id: String) {
@@ -179,11 +198,24 @@ class TesterButterflyDongleUI (
         testedDevicesUI[device].usbLabel.text = usb
     }
 
+    fun setPower(device: Int, str: String? = null, color: TextColor? = null) {
+        testedDevicesUI[device].powerLabel?.let {
+            if(str != null)
+                it.text = str
+            if (color != null) {
+                it.foregroundColor = color
+                it.invalidate()
+            }
+        }
+    }
+
     fun clear(device: Int) {
         testedDevicesUI[device].idLabel.text = ""
         testedDevicesUI[device].usbLabel.text = ""
         testedDevicesUI[device].statusColorPanel.color = TestStatus.DISCONNECTED.color
+        testedDevicesUI[device].statusColorPanel.invalidate()
         testedDevicesUI[device].logLabel?.text = ""
+        testedDevicesUI[device].powerLabel?.text = ""
         deviceLogHandlers[device].clear()
 
     }

@@ -24,7 +24,7 @@ data class TestResult(
     }
 
     override fun toString(): String {
-        return if(endValue.contentEquals(OK))
+        return if(endValue.contentEquals(OK) || testName.contentEquals(endValue))
             "$testName (${status.name})"
         else
             "$testName: $endValue (${status.name})"

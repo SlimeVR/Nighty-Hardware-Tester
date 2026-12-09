@@ -136,6 +136,7 @@ class TesterButterflyChargerUI (
 
     fun setStatus(device: Int, status: TestStatus) {
         testedDevicesUI[device].statusColorPanel.color = status.color
+        testedDevicesUI[device].statusColorPanel.invalidate()
     }
 
     fun setID(device: Int, id: String) {
@@ -150,6 +151,7 @@ class TesterButterflyChargerUI (
         testedDevicesUI[device].idLabel.text = ""
         testedDevicesUI[device].usbLabel.text = ""
         testedDevicesUI[device].statusColorPanel.color = TestStatus.DISCONNECTED.color
+        testedDevicesUI[device].statusColorPanel.invalidate()
         testedDevicesUI[device].logLabel?.text = ""
         deviceLogHandlers[device].clear()
 

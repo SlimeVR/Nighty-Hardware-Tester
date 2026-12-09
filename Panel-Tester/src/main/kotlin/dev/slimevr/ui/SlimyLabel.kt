@@ -28,6 +28,7 @@ import com.googlecode.lanterna.gui2.TextGUIGraphics
 import dev.slimevr.logger.LogManager
 import java.util.*
 import java.util.logging.Level
+import kotlin.math.max
 
 /**
  * Label is a simple read-only text display component. It supports customized colors and multi-line text.
@@ -190,7 +191,7 @@ class SlimyLabel : AbstractComponent<SlimyLabel> {
                     return
                 if (cachedLines.isEmpty()) {
                     try {
-                        cachedLines = TerminalTextUtils.getWordWrappedText(availableColumns, *component.lines)
+                        cachedLines = getWordWrappedText(availableColumns, component.lines)
                     } catch (t: Throwable) {
                         LogManager.exceptionsLogger.log(
                             Level.SEVERE,
@@ -218,6 +219,56 @@ class SlimyLabel : AbstractComponent<SlimyLabel> {
                     graphics.putString(0, row - start, fitString)
                 }
             }
+        }
+    }
+
+    // TerminalTextUtils.getWordWrappedText modified to ignore color escape sequence as non-printed
+    private fun getWordWrappedText(maxWidth: Int, lines: Array<String>): MutableList<String>
+    {
+        if (maxWidth <= 0) {
+            return mutableListOf<String>(*lines)
+        }
+        val result = mutableListOf<String>()
+        val linesToBeWrapped = LinkedList(lines.asList())
+        while (true) {
+            while (!linesToBeWrapped.isEmpty()) {
+                var row = linesToBeWrapped.removeFirst()
+                var colorEscape = ""
+                if(row.startsWith(ESCAPE_PREFIX) && row.length >= ESCAPE_PREFIX_SIZE) {
+                    colorEscape = row.substring(0, ESCAPE_PREFIX_SIZE)
+                    row = row.substring(ESCAPE_PREFIX_SIZE) // Remove color escape sequence
+                }
+                val rowWidth = TerminalTextUtils.getColumnWidth(row)
+                if (rowWidth <= maxWidth) {
+                    result.add(colorEscape + row)
+                } else {
+                    val characterIndexMax = TerminalTextUtils.getStringCharacterIndex(row, maxWidth)
+                    var characterIndex = characterIndexMax
+                    while (characterIndex >= 0 &&
+                        !Character.isSpaceChar(row[characterIndex]) &&
+                        !TerminalTextUtils.isCharCJK(row[characterIndex])) {
+                        --characterIndex
+                    }
+                    if (characterIndex in 0 until characterIndexMax && TerminalTextUtils.isCharCJK(row[characterIndex])) {
+                        ++characterIndex
+                    }
+                    if (characterIndex < 0) {
+                        characterIndex = max(characterIndexMax, 1)
+                        result.add(colorEscape + row.substring(0, characterIndex))
+                        linesToBeWrapped.addFirst(row.substring(characterIndex))
+                    } else {
+                        characterIndex = max(characterIndex, 1)
+                        result.add(colorEscape + row.substring(0, characterIndex))
+                        while (characterIndex < row.length && Character.isSpaceChar(row[characterIndex])) {
+                            ++characterIndex
+                        }
+                        if (characterIndex < row.length) {
+                            linesToBeWrapped.addFirst(row.substring(characterIndex))
+                        }
+                    }
+                }
+            }
+            return result
         }
     }
 }
