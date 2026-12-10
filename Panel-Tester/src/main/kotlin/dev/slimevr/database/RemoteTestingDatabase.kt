@@ -56,12 +56,6 @@ class RemoteTestingDatabase(
             try {
                 response = httpClient.send(request, BodyHandlers.ofString())
                 break
-            } catch(ex: SocketException) {
-                if(i < HTTP_RETRIES) {
-                    logger.warning("HTTP Timeout: ${ex.message}. Retry... $i")
-                    LogManager.global.info("JSON:\n${json}")
-                    continue
-                }
             } catch(ex: Exception) {
                 val exList = arrayOf(HttpTimeoutException::class, SocketException::class)
                 if(i < HTTP_RETRIES && (ex::class in exList)) {

@@ -51,9 +51,15 @@ class ButterflyDonglePanelTestingSuite(
     private val PING_RETRIES = 6
 
     private val devices = 20
+    // Stop the execution if self-test failed
     private val SELF_TEST_ASSERT = true
+    // Flash devices under the test
     private val FLASH_DEVICES = true
+    // Submit device results to DB
     private val SUBMIT_RESULTS = true
+    // Resest DB each time before the test
+    private val SELF_RETEST_DB = true
+    // Auto-run the test again for failed devices
     private val RETEST_RETRY = true
 
     private val actionEmptyBusFrom3V = VoltageTestAction("Reference 3V3", 3.25f, 3.35f) // 3v3
@@ -86,7 +92,7 @@ class ButterflyDonglePanelTestingSuite(
 
     private var dongle = DongleDeviceTest()
     private val deviceTests = mutableListOf<DongleDeviceTest>()
-    val selfTestDevice = DeviceTest(-1).apply {
+    private val selfTestDevice = DeviceTest(-1).apply {
         deviceId = RemoteTestingDatabase.SELF_REPORT_ID
         testStatus = TestStatus.PASS
     }
@@ -244,9 +250,10 @@ class ButterflyDonglePanelTestingSuite(
                     val startTime = System.currentTimeMillis()
                     val response = db.sendTestData(selfTestDevice)
                     if(db.isOK(response)) {
+                        logger.config(db.toString())
+                        // Clear self-test for the next run
                         selfTestDevice.testsList.clear()
                         selfTestDevice.testStatus = TestStatus.PASS
-                        logger.config(db.toString())
                     } else {
                         selfTestDevice.addTestResult(TestResult("Remote", TestStatus.ERROR, startTime, System.currentTimeMillis(), response, ""))
                     }
@@ -269,7 +276,7 @@ class ButterflyDonglePanelTestingSuite(
         selfTestDevice.endTest()
 
         var hasRemote = false
-        if(SUBMIT_RESULTS) {
+        if(SUBMIT_RESULTS && SELF_RETEST_DB) {
             for(db in dbs) {
                 if(db is RemoteTestingDatabase) {
                     val startTime = System.currentTimeMillis()
@@ -802,7 +809,7 @@ class ButterflyDonglePanelTestingSuite(
     // Dongle is performing auto-scan after power on and then may auto-pair any orphan tracker closeby
     // We have to send suspend command to the dongles under the test to avoid that
     // But the current implementation work with a single port one-by-one, so latest dongles may finish the scan before we get to them
-    private val DEVICE_PER_PART = 2
+    private val DEVICE_PER_PART = 1 // TODO: Can't guarantee timings even for 2, test one-by-one for now
     private val PARTS = devices / DEVICE_PER_PART
     private val PARTS_MAX = if(PARTS * DEVICE_PER_PART == devices) PARTS - 1 else PARTS // Round up
 
@@ -817,6 +824,8 @@ class ButterflyDonglePanelTestingSuite(
                 //deviceTests.forEach { ui.setPower(it.deviceNum, TesterButterflyDongleUI.POWER_NONE) }
                 sleep(powerBalanceTimeMS)
             }
+            if (i == 1)
+                logger.info("Testing devices...")
             parts@ for(partIdx in 0..PARTS_MAX) {
                 // Power up USB 5V
                 for (device in deviceTests) {
@@ -838,8 +847,6 @@ class ButterflyDonglePanelTestingSuite(
                 if (!enumerateSerialDevices(partIdx, i) || !hasUnfailedDevicesOnChannel(partIdx))
                     continue@parts // Nothing to test
 
-                if(i == 1)
-                    logger.info("Testing devices...")
                 for (device in deviceTests) {
                     if (partIdx != getPairIdx(device))
                         continue
@@ -870,6 +877,8 @@ class ButterflyDonglePanelTestingSuite(
                 }
                 clearSerial()
             }
+            if (!hasUnfailedDevicesOnChannel())
+                break
         }
         board.disableGPIO()
         //deviceTests.forEach {ui.setPower(it.deviceNum, TesterButterflyDongleUI.POWER_NONE)}
@@ -938,7 +947,9 @@ class ButterflyDonglePanelTestingSuite(
         if (portsCount == 0)
             return false
 
-        logger.info("Waiting for serial devices...")
+        //logger.info("Waiting for serial devices...")
+        LogManager.global.info("Waiting for serial devices...")
+
         val startTime = System.currentTimeMillis()
         sleep(serialEnumTimeMS) // Devices booting + Host is enumerating USB devices
 
@@ -1009,7 +1020,9 @@ class ButterflyDonglePanelTestingSuite(
                 }
             }
         }
-        logger.info("Found $foundSerials/$portsCount serial devices")
+
+        //logger.info("Found $foundSerials/$portsCount serial devices")
+        LogManager.global.info("Found $foundSerials/$portsCount serial devices")
         //knownPorts.forEach { serialManager.removePort(it) }
         return true
     }
@@ -1351,9 +1364,9 @@ class ButterflyDonglePanelTestingSuite(
         }
     }
 
-    private fun hasUnfailedDevicesOnChannel(partIdx: Int): Boolean {
+    private fun hasUnfailedDevicesOnChannel(partIdx: Int? = null): Boolean {
         for (d in 0 until devices) {
-            if (partIdx != getPairIdx(deviceTests[d]))
+            if (partIdx != null && partIdx != getPairIdx(deviceTests[d]))
                 continue
             if (shouldSkipDevice(d) || !isDeviceInTesting(deviceTests[d]) || !deviceTests[d].radioTestRequired)
                 continue
