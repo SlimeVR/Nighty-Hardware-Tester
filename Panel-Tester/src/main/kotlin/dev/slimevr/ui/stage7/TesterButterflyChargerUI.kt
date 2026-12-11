@@ -57,36 +57,42 @@ class TesterButterflyChargerUI (
         )
         for (i in panel) {
             val testerPanel = Panel()
-            val statusColorPanel = EmptySpace(TestStatus.DISCONNECTED.color,
-                TerminalSize.ONE)
-            val idLabel = Label("Board $i").setSize(TerminalSize.ONE)
+            val statusColorPanel = EmptySpace(TestStatus.DISCONNECTED.color, TerminalSize.ONE)
+            var label = "Board $i"
             when(i) {
-                11 -> idLabel.setText("Board D")
-                12 -> idLabel.setText("Hubs")
+                11 -> label = "Board D"
+                12 -> label = "Hubs"
             }
+            val innerStatusPanel = Panel(GridLayout(2).apply {
+                horizontalSpacing = 0
+                leftMarginSize = 0
+                rightMarginSize = 0
+            })
+            val idLabel = Label(label).setSize(TerminalSize.ONE)
             testerPanel.setLayoutManager(GridLayout(1)
                 .apply{
                     leftMarginSize = 0
                     rightMarginSize = 0
                 })
             testerPanel.addComponent(statusColorPanel, GridLayout.createHorizontallyFilledLayoutData())
-            testerPanel.addComponent(idLabel, GridLayout.createHorizontallyEndAlignedLayoutData(1))
+            innerStatusPanel.addComponent(idLabel, GridLayout.createHorizontallyFilledLayoutData())
             val usbLabel = Label("").setSize(TerminalSize.ONE)
-            testerPanel.addComponent(usbLabel, GridLayout.createHorizontallyEndAlignedLayoutData(1))
+            innerStatusPanel.addComponent(usbLabel, GridLayout.createHorizontallyEndAlignedLayoutData(1))
+            testerPanel.addComponent(innerStatusPanel, GridLayout.createHorizontallyFilledLayoutData())
 
             val logLabel = SlimyLabel("")
             val deviceLogHandler = LabelLogHandler(logLabel, 20)
             deviceLogHandler.formatter = OnlyTextLogFormatter()
             deviceLoggers[i - 1].addHandler(deviceLogHandler)
             //deviceLoggers[i - 1].useParentHandlers = false
-            logLabel.setSize(TerminalSize(20, 10))
+            logLabel.setPreferredSize(TerminalSize(20, 10))
 
             testerPanel.addComponent(logLabel,
                 GridLayout.createLayoutData(GridLayout.Alignment.FILL, GridLayout.Alignment.CENTER, true, true, 1, 1)
             )
 
             mainPanel.addComponent(
-                testerPanel.withBorder(Borders.singleLine("Board $i")),
+                testerPanel.withBorder(Borders.singleLine(label)),
                 GridLayout.createHorizontallyFilledLayoutData()
             )
 
@@ -97,7 +103,7 @@ class TesterButterflyChargerUI (
         deviceLogHandlers = handlers.map { it!! }.toTypedArray()
 
         val logLabel = SlimyLabel("")
-        logLabel.setSize(TerminalSize(20, 20))
+        logLabel.setPreferredSize(TerminalSize(20, 30))
         fullLogHandler = LabelLogHandler(logLabel, 100)
         fullLogHandler.formatter = LabelLogFormatter()
         globalLogger.addHandler(fullLogHandler)

@@ -45,6 +45,7 @@ class ButterflyChargerTestingSuite(
 
     private val HUB_SLIME_VID = 0x1209
     private val HUB_SLIME_PID = 0x7694
+    private val HUB_SLIME_PRODUCT = "SlimeVR Morpho Charger" // "SlimeVR Butterfly Dock"
 
     private var mainHubLocation = "1-1.x" // Default location
     private var deviceLocations = arrayOf("2.1", "2.2", "3.2", "3.3", "4.2", "2.4", "2.3", "3.1", "3.4", "4.3", "1")
@@ -52,6 +53,7 @@ class ButterflyChargerTestingSuite(
 
     private val serialManager = SerialManager(ButterflyTrackerPortFilter(), sendReset = false)
     private val dmesgWatcher = USBDmesgWatcher(this)
+    private val actionHubFound = SuccessAction("Search Hub")
     private val actionSerialFound = SuccessAction("Search USB")
     private val failSerialOpened = FailedAction("Fail open serial port")
     private val failSendInfoCommand = FailedAction("Fail send INFO command")
@@ -67,7 +69,9 @@ class ButterflyChargerTestingSuite(
 
     init {
         logger.setLevel(Level.CONFIG)
-        Logger.getLogger("devices").setLevel(Level.WARNING)
+        //Logger.getLogger("devices").setLevel(Level.WARNING)
+        for (deviceLogger in deviceLoggers)
+            deviceLogger.setLevel(Level.CONFIG)
     }
 
     override fun run() {
@@ -114,7 +118,6 @@ class ButterflyChargerTestingSuite(
     fun isReady() = isReady
 
     private fun waitTestStart() {
-        //board.disableAll() // TODO
         logger.info("=== Ready ===")
         while (!startTest) {
             sleep(10)
@@ -229,7 +232,9 @@ class ButterflyChargerTestingSuite(
         if(tty.isNotEmpty()) {
             device.deviceId = addr
             device.testStatus = TestStatus.TESTING
-            showStatus(device, TestStatus.TESTING)
+            showStatus(device, if(isTesting) TestStatus.TESTING else TestStatus.DISCONNECTED)
+        } else {
+            showStatus(device, TestStatus.DISCONNECTED)
         }
         ui.setUSB(device.deviceNum, tty)
     }
@@ -277,12 +282,59 @@ class ButterflyChargerTestingSuite(
             sleep(200)
         } while (System.currentTimeMillis() < endWait)
 
-        // TODO Check Hubs Ids, Serials
+        if(hubTests[0].deviceId.isNotEmpty() &&
+                hubTests[1].deviceId.isEmpty() &&
+                hubTests[2].deviceId.isEmpty() &&
+                hubTests[3].deviceId.isEmpty()) {
+            logger.warning("Nested hubs are not found. Toggle switch to enable.")
+        }
+
+        var allHubsFound = true
+        val startTime = System.currentTimeMillis()
         for(hub in hubTests) {
             val device = dmesgWatcher.getDevice(hub.deviceId)
             if(device != null) {
-                deviceLoggers[hubsDeviceIdx].info(device.toString())
+                val product: String? = when {
+                    device.vid == HUB_DEFAULT_VID && device.pid == HUB_DEFAULT_PID -> HUB_DEFAULT_PRODUCT
+                    device.vid == HUB_SLIME_VID && device.pid == HUB_SLIME_PID -> HUB_SLIME_PRODUCT
+                    else -> null
+                }
+                if (hub.deviceNum == 0) {
+                    ui.setID(hubsDeviceIdx, device.serialNumber ?: "N/A")
+                }
+
+                //deviceLoggers[hubsDeviceIdx].info(device.toString())
+
+                val findResult = actionHubFound.action(product != null && product.contentEquals(device.product), "", startTime)
+                findResult.endValue = device.toString()
+                hub.addTestResult(findResult)
+                val msg = "[H${hub.deviceNum + 1}] $findResult"
+                if(findResult.status == TestStatus.PASS) {
+                    deviceLoggers[hubsDeviceIdx].config(msg)
+                    LogManager.global.config(msg)
+                } else {
+                    allHubsFound = false
+                    deviceLoggers[hubsDeviceIdx].severe(msg)
+                    LogManager.global.severe(msg)
+                }
+            } else {
+                allHubsFound = false
+                val findResult = actionHubFound.action(false, "", startTime)
+                findResult.endValue = "Not found"
+                hub.addTestResult(findResult)
+                val msg = "[H${hub.deviceNum + 1}] $findResult"
+                deviceLoggers[hubsDeviceIdx].severe(msg)
+                LogManager.global.severe(msg)
             }
+        }
+        if(allHubsFound) {
+            val msg = "<< TEST PASS >>"
+            deviceLoggers[hubsDeviceIdx].config(msg)
+            LogManager.global.config(msg)
+        } else {
+            val msg = "<< FAILED >>"
+            deviceLoggers[hubsDeviceIdx].severe(msg)
+            LogManager.global.severe(msg)
         }
 
         val portsCount = devices + 1
@@ -310,6 +362,7 @@ class ButterflyChargerTestingSuite(
             foundSerials++
             //logger.info("[${device.deviceNum + 1}/$devices] Device used: ${it.descriptivePortName} ${it.systemPortPath}")
             ui.setUSB(device.deviceNum, it.systemPortName)
+            ui.setID(device.deviceNum, it.serialNumber)
         }
         logger.info("Found $foundSerials/$portsCount serial devices")
 
